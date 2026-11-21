@@ -33,6 +33,10 @@ Typical flow: make changes, run `verify.sh`, commit when green.
   jobs, plans, regions, datasets, loadouts).
 - **Schema validation**: every diff file against the game's `diff.xsd`;
   patched MD scripts against `md.xsd` (advisory if vanilla itself fails it).
+  `md.xsd` takes xmllint about a minute to compile, so all MD files go through one
+  xmllint call, and passing results are cached by content in
+  `verification/cache/md_schema_ok.txt`: a run whose MD output is unchanged skips the
+  schema step (whole verify ~16 s instead of ~8 min).
 - **World summary** ([world_summary.py](world_summary.py)): a sorted, human-readable digest of
   the mod's decisions (stations added/removed/moved, quotas, resources, ships)
   diffed against the committed [world_summary.golden](world_summary.golden). A deliberate balance

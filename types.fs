@@ -99,6 +99,7 @@ type GodStation = {
     LocationMacro: string option
     SelectTags: string option // <station><select tags="[defence]"/> - None when there is no <select>
     ConstructionPlan: string option // <station constructionplan="'ter_defence'">
+    LoadoutLevel: float option // <station><loadout><level exact="0.75"/> - None when the entry sets no level
     StationMacro: string option // <station macro="..."> - logging only
     Source: XmlSource
 }

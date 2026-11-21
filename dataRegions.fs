@@ -256,18 +256,13 @@ let private sectorRetrofitXml (grant: SectorResourceGrant) =
 // it re-applying: the Retrofit cue completes after firing once, and the versioned
 // md.$ flag on the global blackboard survives even a disable/re-enable of the mod.
 // New games are covered by mapdefaults, so the GameStart path just sets the flag.
-// NOTE for future releases that change resource grants: this flag is stamped with the
+// NOTE for future releases that change resource grants: this flag is stamped with
+// Tuning.Resources.RetrofitFlagVersion (passed in as flagVersion), deliberately not the
 // content.xml version. A new version's script must grant only the DELTA to saves that
 // carry an older flag (or use <patch sinceversion> on the Retrofit cue) — re-emitting
 // the full list under a new flag would duplicate areas in retrofitted saves.
-let writeResourceRetrofitMD (grants: SectorResourceGrant list) =
-    let modVersion =
-        XDocument
-            .Load(__SOURCE_DIRECTORY__ + "/mod_xml/content.xml")
-            .Root.Attribute(XName.Get "version")
-            .Value
-
-    let flag = $"md.$AfterFallMod_DLCResourceRetrofit_v{modVersion}"
+let writeResourceRetrofitMD (flagVersion: string) (grants: SectorResourceGrant list) =
+    let flag = $"md.$AfterFallMod_DLCResourceRetrofit_v{flagVersion}"
     let sectorBlocks = grants |> List.map sectorRetrofitXml |> String.concat "\n"
 
     let xml =

@@ -153,4 +153,4 @@ let generate_resource_definitions_file () =
     allGrants
     |> List.filter (fun (dlc, _) -> dlc <> "core")
     |> List.map snd
-    |> writeResourceRetrofitMD
+    |> writeResourceRetrofitMD RetrofitFlagVersion

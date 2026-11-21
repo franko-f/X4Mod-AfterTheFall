@@ -1049,7 +1049,9 @@ region-def atf_ice_field_high
 region-def atf_methane_highyield_field
 region-def atf_wreckfield_xenon_battle
 
-== libraries/wares.xml (1) ==
+== libraries/wares.xml (3) ==
+op add /wares/ware[@id='shield_spl_l_standard_01_mk2']
+op add /wares/ware[@id='shield_spl_m_standard_02_mk2']
 op add /wares/ware[@id='turret_arg_l_plasma_01_mk1']
 
 == maps/xu_ep2_universe/clusters.xml (46) ==

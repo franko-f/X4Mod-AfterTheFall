@@ -47,6 +47,11 @@ module Jobs =
 // region (resourceMap) and, since X4 9.0, the per-sector resource areas that fill
 // it with minable yield (resourceAreaMap). The two maps must agree on wares.
 module Resources =
+    // Version stamped into the run-once resource retrofit flag (md.$AfterFallMod_DLCResourceRetrofit_v...).
+    // Keep it at the release whose grants existing saves already received: a new flag
+    // re-runs the full retrofit and duplicates resource areas. Change only together
+    // with a delta-only retrofit (see dataRegions.fs writeResourceRetrofitMD).
+    let RetrofitFlagVersion = "305"
     // lookup map to the region definitions from the XML that we will use to place extra resources
     // for factions now in sectors without resources.
     // As of X4 9.0 these regions provide only the VISUAL asteroid/gas fields; the minable
@@ -139,21 +144,29 @@ module GateDefence =
     // keep this generous.
     let BastionCopyClearance = 700.0
 
-    // Equipment fill level (0..1) written to a bastion's <loadout><level> - applied
-    // to HATIKVAH bastions only (see god.fs bastionLoadoutLevel); everyone else
-    // inherits their vanilla defence entry's loadout. Hatikvah's entry has no level
-    // at all, and such stations spawn with the game's sparse default fit -
-    // near-unarmed turret hardpoints. The defence plans hardcode no weapons
-    // themselves, so this level is what arms the bastion. 1.0 = fully fitted.
+    // Minimum equipment fill level (0..1) for a bastion's <loadout><level> (see god.fs
+    // bastionLoadoutLevel). A cloned defence entry with no level, or a lower one, is
+    // raised to this; higher levels (terran 1.0) are kept. Without a level the game fits
+    // only ~47 % of a defence station's turret slots (measured in a 3.0.5 save).
+    // 1.0 = fully fitted.
     let BastionLoadoutLevel = 0.8
+    // Factions whose defence plan hand-crafts a full loadout per module (spl_defence, used
+    // by split and freesplit): their bastions get no level, since a level replaces the
+    // plan's own loadout.
+    let PlanLoadoutFactions = [ "split"; "freesplit" ]
 
     // Equipment ware ownership granted to factions via a wares.xml diff, as
     // (faction, ware id) pairs. The game fills a <loadout> level only with wares the
     // owning faction has in wares.xml, and hatikvah's vanilla list holds a single L
     // combat turret - the pulse laser - so without a grant even a full loadout mounts
     // nothing stronger. Plasma only, deliberately not beam.
+    // Free Families bastions use spl_defence, whose per-module loadout uses two Split mk2
+    // shields that freesplit does not own; their bastions got a generated half fit
+    // instead of the plan's. Grant those two shields.
     let FactionWareGrants = [
         "hatikvah", "turret_arg_l_plasma_01_mk1"
+        "freesplit", "shield_spl_m_standard_02_mk2"
+        "freesplit", "shield_spl_l_standard_01_mk2"
     ]
 
 

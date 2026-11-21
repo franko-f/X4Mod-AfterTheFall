@@ -339,14 +339,15 @@ let bastionPlanSources =
         "scavenger", { PlanId = "rip_defence"; Dlc = Some("ego_dlc_pirate", "Tides of Avarice") }
     ]
 
-// Only hatikvah bastions get an explicit <loadout> level; every other faction
-// inherits whatever its cloned god entry carried. Hatikvah needs the help twice
-// over: their vanilla defence entry has no loadout level (near-unarmed default
-// fit), and their wares.xml ownership contains a single L combat turret (the
-// pulse laser) - see Tuning.GateDefence.FactionWareGrants for the ware fix that
-// lets the level actually mount plasma.
-let bastionLoadoutLevel (faction: string) =
-    if faction = "hatikvah" then Some X4.Tuning.GateDefence.BastionLoadoutLevel else None
+// The explicit <loadout> level a bastion gets (None = keep the cloned god entry's own).
+// Without a level the game fits only about half the turret slots, so any bastion whose
+// cloned entry has no level, or a lower one, is raised to BastionLoadoutLevel - except
+// factions whose defence plan hand-crafts its own full loadout (PlanLoadoutFactions).
+let bastionLoadoutLevel (basedOn: GodStation) =
+    match basedOn.LoadoutLevel with
+    | _ when List.contains basedOn.Owner X4.Tuning.GateDefence.PlanLoadoutFactions -> None
+    | Some level when level >= X4.Tuning.GateDefence.BastionLoadoutLevel -> None
+    | _ -> Some X4.Tuning.GateDefence.BastionLoadoutLevel
 
 // The id of the generated bastion plan a faction's gate stations will reference.
 // Shared between factions that use the same vanilla defence plan.
@@ -389,7 +390,7 @@ let gateBastions () =
                 | Some station -> station
                 | None -> failwithf "No defense station found for faction %s" gate.Faction
 
-            printfn "  FOUND DEFENSE STATION %s owner:%s" station.Id station.Owner
+            printfn "  FOUND DEFENSE STATION %s owner:%s level:%A" station.Id station.Owner station.LoadoutLevel
 
             {
                 BasedOn = station
@@ -398,7 +399,7 @@ let gateBastions () =
                 ZoneName = gate.Zone
                 Position = location
                 PlanId = bastionPlanId gate.Faction
-                LoadoutLevel = bastionLoadoutLevel gate.Faction
+                LoadoutLevel = bastionLoadoutLevel station
             }
     ]
 

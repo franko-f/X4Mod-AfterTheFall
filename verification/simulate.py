@@ -14,6 +14,10 @@ Post-patch sanity checks: unique station/product/job/plan/region identifiers
 contains duplicate demo_/timelines datasets).
 
 Schema validation (xmllint): patched MD scripts against the game's md.xsd.
+md.xsd is large (it includes the ~35k-line common.xsd) and xmllint recompiles it on
+every invocation (about a minute each), so all MD files are validated in ONE xmllint
+call, and passing results are cached by content in verification/cache/md_schema_ok.txt:
+an unchanged MD output costs nothing on the next run.
 (diff.xsd itself does not compile under libxml2 - an entity-reference loop -
 so diff files get a structural check instead: root <diff>, only
 add/replace/remove ops, sel present, pos valid. apply_diff enforces this.)
@@ -28,8 +32,10 @@ Usage: simulate.py [--mod MOD_DIR] [--vanilla VANILLA_DIR]
 Exit 0 when no problems were found.
 """
 
+import hashlib
 import os
 import subprocess
+import tempfile
 import sys
 import xml.etree.ElementTree as ET
 
@@ -74,16 +80,46 @@ def collect_duplicates(doc):
     return dups
 
 
-def xmllint(schema, xml_path):
-    """Validate a file with xmllint. Returns None on success, message on failure."""
-    result = subprocess.run(
-        ["xmllint", "--noout", "--schema", schema, xml_path],
-        capture_output=True, text=True,
-    )
-    if result.returncode == 0:
-        return None
-    tail = (result.stderr or result.stdout).strip().splitlines()
-    return "; ".join(tail[-3:])
+SCHEMA_CACHE = os.path.join(REPO, "verification", "cache", "md_schema_ok.txt")
+
+
+def _digest(schema, data):
+    st = os.stat(schema)
+    return hashlib.sha1(f"{schema}|{st.st_size}|{st.st_mtime_ns}|".encode() + data).hexdigest()
+
+
+def xmllint_many(schema, docs):
+    """Validate {label: xml bytes} against schema with one xmllint call (the schema is
+    compiled once), skipping documents that passed before. Returns {label: error}."""
+    try:
+        with open(SCHEMA_CACHE) as f:
+            ok = set(f.read().split())
+    except OSError:
+        ok = set()
+    todo = {label: data for label, data in docs.items() if _digest(schema, data) not in ok}
+    errors = {}
+    if todo:
+        tmpdir = tempfile.mkdtemp(prefix="x4schema.")
+        paths = {}
+        for i, (label, data) in enumerate(todo.items()):
+            paths[label] = os.path.join(tmpdir, f"{i}.xml")
+            with open(paths[label], "wb") as f:
+                f.write(data)
+        result = subprocess.run(["xmllint", "--noout", "--nonet", "--schema", schema, *paths.values()],
+                                capture_output=True, text=True)
+        out = (result.stderr or "") + (result.stdout or "")
+        for label, path in paths.items():
+            if f"{path} validates" in out:
+                ok.add(_digest(schema, todo[label]))
+            else:
+                lines = [l for l in out.splitlines() if path in l]
+                errors[label] = "; ".join(l.replace(path, label) for l in lines[-3:]) or "failed to validate"
+            os.unlink(path)
+        os.rmdir(tmpdir)
+        os.makedirs(os.path.dirname(SCHEMA_CACHE), exist_ok=True)
+        with open(SCHEMA_CACHE, "w") as f:
+            f.write("\n".join(sorted(ok)) + "\n")
+    return errors
 
 
 def simulate(mod_dir, vanilla_dir, dump_dir=None, quiet=False):
@@ -92,10 +128,7 @@ def simulate(mod_dir, vanilla_dir, dump_dir=None, quiet=False):
     op_total = 0
     md_xsd = os.path.join(vanilla_dir, "libraries", "md.xsd")
 
-    # md.xsd validation is advisory unless vanilla itself validates cleanly.
-    md_schema_trustworthy = os.path.exists(md_xsd) and xmllint(
-        md_xsd, os.path.join(vanilla_dir, "md", "placedobjects.xml")
-    ) is None
+    md_docs = {}  # relpath -> patched MD bytes, validated together after the loop
 
     for relpath in mod_xml_files(mod_dir):
         mod_path = os.path.join(mod_dir, relpath)
@@ -131,21 +164,26 @@ def simulate(mod_dir, vanilla_dir, dump_dir=None, quiet=False):
         for tag, attr, key in sorted(collect_duplicates(doc) - pre_duplicates):
             problems.append(f"{relpath}: mod introduces duplicate {tag} {attr}={key!r}")
 
-        if doc.tag == "mdscript" and md_schema_trustworthy and dump_dir is None:
-            # validate the patched MD script (needs a temp file for xmllint)
-            import tempfile
-
-            with tempfile.NamedTemporaryFile(suffix=".xml", delete=False) as tmp:
-                ET.ElementTree(doc).write(tmp.name, encoding="utf-8")
-                err = xmllint(md_xsd, tmp.name)
-                os.unlink(tmp.name)
-            if err:
-                problems.append(f"{relpath}: patched MD script fails md.xsd: {err}")
+        if doc.tag == "mdscript" and dump_dir is None:
+            md_docs[relpath] = ET.tostring(doc, encoding="utf-8")
 
         if dump_dir is not None:
             out = os.path.join(dump_dir, relpath)
             os.makedirs(os.path.dirname(out), exist_ok=True)
             ET.ElementTree(doc).write(out, encoding="utf-8")
+
+    if md_docs and os.path.exists(md_xsd):
+        # md.xsd validation is advisory unless vanilla itself validates cleanly, so a
+        # vanilla script rides along in the same xmllint call as the trust check.
+        trust = "vanilla md/placedobjects.xml"
+        with open(os.path.join(vanilla_dir, "md", "placedobjects.xml"), "rb") as f:
+            md_docs[trust] = f.read()
+        errors = xmllint_many(md_xsd, md_docs)
+        if trust in errors:
+            warnings.append(f"md.xsd rejects vanilla placedobjects.xml, so MD schema results are skipped: {errors[trust]}")
+        else:
+            for relpath, err in sorted(errors.items()):
+                problems.append(f"{relpath}: patched MD script fails md.xsd: {err}")
 
     return problems, warnings, op_total
 

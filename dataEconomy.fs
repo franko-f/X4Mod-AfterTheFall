@@ -26,6 +26,20 @@ let private toGodStation (station: X4WorldStart.Station) : GodStation = {
     LocationMacro = station.Location.Macro
     SelectTags = station.Station.Select |> Option.map (fun select -> select.Tags)
     ConstructionPlan = station.Station.Constructionplan
+    LoadoutLevel =
+        // read from the element: not every god entry has a <loadout>, so the provider type may not model it
+        match station.XElement.Element(XName.Get "station") with
+        | null -> None
+        | spec ->
+            match spec.Element(XName.Get "loadout") with
+            | null -> None
+            | loadout ->
+                match loadout.Element(XName.Get "level") with
+                | null -> None
+                | level ->
+                    level.Attribute(XName.Get "exact")
+                    |> Option.ofObj
+                    |> Option.map (fun a -> System.Double.Parse(a.Value, System.Globalization.CultureInfo.InvariantCulture))
     StationMacro = station.Station.Macro
     Source = XmlSource.ofElement station.XElement
 }
