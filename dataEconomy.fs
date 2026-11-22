@@ -229,7 +229,10 @@ let private renderStationMoves (directives: StationDirective list) = [
     for directive in directives do
         match directive.Action with
         | MoveOriginalTo randomSector ->
-            yield replaceOp $"//god/stations/station[@id='{directive.Original.Id}']/location/@class" "sector"
+            // A station already placed at sector level keeps its class: no no-op edit.
+            if directive.Original.LocationClass <> Some "sector" then
+                yield replaceOp $"//god/stations/station[@id='{directive.Original.Id}']/location/@class" "sector"
+
             yield replaceOp $"//god/stations/station[@id='{directive.Original.Id}']/location/@macro" randomSector
         | RemoveOriginal -> ()
 ]

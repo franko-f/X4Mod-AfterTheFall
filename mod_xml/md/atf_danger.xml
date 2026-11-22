@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  After the Fall - economy safety: danger map (docs/economy-safety-v1-spec.md section 3).
+
+  global.$ATF_Danger.{$sector} = table[
+    $xen       sum of threatscore of Xenon/Kha'ak fight ships (S-XL, no mass traffic, no units)
+    $def       same for fight ships whose true owner is hostile to Xenon
+    $xenowned  sector owned by Xenon/Kha'ak or contested by Xenon (ship scan skipped, $xen/$def = 0)
+    $flag      [tier1, tier2]  danger flags read by aiscripts/atf.lib.filter.sectors
+    $safescans [t1, t2]        consecutive safe scans while the tier flag is on (0 while off)
+    $scanned   player.age of the last scan ]
+
+  One self-resetting cue scans ONE sector per activation (1 ms apart, i.e. one per frame) and
+  starts a full pass every global.$ATF_Safety.$SweepInterval. All tunables are read from
+  global.$ATF_Safety at runtime (written by md/atf_safety_init.xml); while any is missing no pass
+  runs but the cue stays alive. The sweep ignores $Enabled (spec 11: the map is passive and stays
+  current while the kill switch is off; only the filter and the builders stop).
+  A flag turns on at once and off after $ClearScans consecutive safe scans (spec 11).
+  global.$ATF_Safety.$DangerVersion is incremented ONCE at the end of a pass (or when a pass is
+  aborted) if any flag changed during it (route cache key).
+-->
+<mdscript name="ATF_Danger" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+  <cues>
+    <cue name="ATF_Danger_Main" version="1">
+      <actions>
+        <do_if value="not global.$ATF_Danger?">
+          <set_value name="global.$ATF_Danger" exact="table[]"/>
+        </do_if>
+        <set_value name="$Busy" exact="false"/>
+        <set_value name="$Changed" exact="false"/>
+        <!-- first pass shortly after the game starts (or after the mod is added to a save) -->
+        <set_value name="$Wait" exact="20s"/>
+      </actions>
+      <cues>
+
+        <!-- Chunked sweep: ONE self-resetting cue, busy flag in its delay (spec 0, MD rule 1). -->
+        <cue name="ATF_Danger_Sweep">
+          <delay exact="if @$Busy then 1ms else (if @$Wait then $Wait else 20s)"/>
+          <actions>
+            <!-- temporary reference, removed at the end of this activation (actions are atomic) -->
+            <set_value name="$cfg" exact="@global.$ATF_Safety"/>
+            <set_value name="$ready" exact="$cfg and $cfg.$SweepInterval? and $cfg.$ClearScans? and $cfg.$Ratio? and @$cfg.$MinThreat.count ge 2"/>
+
+            <do_if value="not $ready">
+              <!-- tunables not written yet: abort any pass (publishing what it changed), idle, stay alive -->
+              <do_if value="@$Changed and $cfg">
+                <set_value name="$cfg.$DangerVersion" exact="@$cfg.$DangerVersion + 1"/>
+              </do_if>
+              <set_value name="$Changed" exact="false"/>
+              <set_value name="$Busy" exact="false"/>
+              <remove_value name="$List"/>
+              <set_value name="$Wait" exact="if @$cfg.$SweepInterval then $cfg.$SweepInterval else 30s"/>
+            </do_if>
+            <do_else>
+              <!-- first activation of a pass: set up -->
+              <do_if value="not $Busy or not $List?">
+                <do_if value="not global.$ATF_Danger?">
+                  <set_value name="global.$ATF_Danger" exact="table[]"/>
+                </do_if>
+                <find_sector name="$List" space="player.galaxy" multiple="true"/>
+                <set_value name="$I" exact="1"/>
+                <set_value name="$PassStart" exact="player.age"/>
+                <set_value name="$Changed" exact="false"/>
+                <set_value name="$Busy" exact="true"/>
+              </do_if>
+
+              <!-- one sector per activation -->
+              <do_if value="$I le $List.count">
+                <set_value name="$s" exact="$List.{$I}"/>
+                <set_value name="$I" exact="$I + 1"/>
+                <do_if value="@$s.exists">
+                  <do_if value="not global.$ATF_Danger.{$s}?">
+                    <set_value name="global.$ATF_Danger.{$s}" exact="table[$xen = 0, $def = 0, $xenowned = false, $flag = [false, false], $safescans = [0, 0], $scanned = -1]"/>
+                  </do_if>
+                  <set_value name="$e" exact="global.$ATF_Danger.{$s}"/>
+                  <!-- entries written by the earlier $ClearTime version -->
+                  <do_if value="not $e.$safescans?">
+                    <set_value name="$e.$safescans" exact="[0, 0]"/>
+                    <remove_value name="$e.$safesince"/>
+                  </do_if>
+
+                  <set_value name="$xo" exact="$s.owner == faction.xenon or $s.owner == faction.khaak or @$s.iscontestedby.{faction.xenon}"/>
+                  <set_value name="$xt" exact="0"/>
+                  <set_value name="$dt" exact="0"/>
+                  <do_if value="not $xo">
+                    <find_ship name="$ships" space="$s" class="[class.ship_s, class.ship_m, class.ship_l, class.ship_xl]" primarypurpose="purpose.fight" masstraffic="false" unit="false" multiple="true"/>
+                    <do_for_each name="$x" in="$ships">
+                      <set_value name="$own" exact="$x.trueowner"/>
+                      <do_if value="$own == faction.xenon or $own == faction.khaak">
+                        <set_value name="$xt" exact="$xt + $x.threatscore"/>
+                      </do_if>
+                      <do_elseif value="@$own.hasrelation.enemy.{faction.xenon}">
+                        <set_value name="$dt" exact="$dt + $x.threatscore"/>
+                      </do_elseif>
+                    </do_for_each>
+                    <remove_value name="$ships"/>
+                    <remove_value name="$x"/>
+                    <remove_value name="$own"/>
+                  </do_if>
+                  <set_value name="$e.$xen" exact="$xt"/>
+                  <set_value name="$e.$def" exact="$dt"/>
+                  <set_value name="$e.$xenowned" exact="$xo"/>
+                  <set_value name="$e.$scanned" exact="player.age"/>
+
+                  <!-- per tier: raw_i = xenowned or (xen >= MinThreat_i and xen > Ratio * def);
+                       on at once, off after ClearScans consecutive safe scans (unsafe scan resets the count) -->
+                  <do_all exact="2" counter="$t">
+                    <set_value name="$raw" exact="$xo or ($xt ge $cfg.$MinThreat.{$t} and $xt gt $cfg.$Ratio * $dt)"/>
+                    <do_if value="$raw">
+                      <set_value name="$e.$safescans.{$t}" exact="0"/>
+                      <do_if value="not $e.$flag.{$t}">
+                        <set_value name="$e.$flag.{$t}" exact="true"/>
+                        <set_value name="$Changed" exact="true"/>
+                      </do_if>
+                    </do_if>
+                    <do_elseif value="$e.$flag.{$t}">
+                      <set_value name="$e.$safescans.{$t}" exact="$e.$safescans.{$t} + 1"/>
+                      <do_if value="$e.$safescans.{$t} ge $cfg.$ClearScans">
+                        <set_value name="$e.$flag.{$t}" exact="false"/>
+                        <set_value name="$e.$safescans.{$t}" exact="0"/>
+                        <set_value name="$Changed" exact="true"/>
+                      </do_if>
+                    </do_elseif>
+                  </do_all>
+                  <remove_value name="$raw"/>
+                  <remove_value name="$t"/>
+                  <remove_value name="$e"/>
+                  <remove_value name="$xo"/>
+                  <remove_value name="$xt"/>
+                  <remove_value name="$dt"/>
+                </do_if>
+                <remove_value name="$s"/>
+              </do_if>
+
+              <!-- pass finished: publish changes once, next pass SweepInterval after this one started -->
+              <do_if value="not ($I le $List.count)">
+                <do_if value="@$Changed">
+                  <set_value name="$cfg.$DangerVersion" exact="@$cfg.$DangerVersion + 1"/>
+                </do_if>
+                <set_value name="$Changed" exact="false"/>
+                <set_value name="$Busy" exact="false"/>
+                <remove_value name="$List"/>
+                <set_value name="$Wait" exact="[$cfg.$SweepInterval - (player.age - $PassStart), 1s].max"/>
+              </do_if>
+            </do_else>
+            <remove_value name="$cfg"/>
+            <remove_value name="$ready"/>
+            <reset_cue cue="this"/>
+          </actions>
+        </cue>
+
+        <!-- Hook watchdog (compatibility): NPC traders and miners call the filter constantly, so an hour
+             without a single call while the system is on means the lib.find.sectors.inrange hook is not
+             in place (e.g. another mod ships a full copy of that file and loads after us). Warn once per
+             occurrence in the debug log and count it in $Stats.$HookMissing for the probes. -->
+        <cue name="ATF_HookCheck">
+          <delay exact="1h"/>
+          <actions>
+            <set_value name="$hcCalls" exact="@global.$ATF_Safety.$Stats.$FilterCalls"/>
+            <do_if value="@global.$ATF_Safety.$Enabled and $hcCalls? and $hcCalls == @$HookLastCalls">
+              <set_value name="global.$ATF_Safety.$Stats.$HookMissing" exact="@global.$ATF_Safety.$Stats.$HookMissing + 1"/>
+              <debug_text text="'After the Fall economy safety: the trader/miner filter has not been called for an hour. Another mod probably replaces aiscripts/lib.find.sectors.inrange.xml; trader and miner protection is inactive.'" filter="error"/>
+            </do_if>
+            <set_value name="$HookLastCalls" exact="$hcCalls"/>
+            <remove_value name="$hcCalls"/>
+            <reset_cue cue="this"/>
+          </actions>
+        </cue>
+
+      </cues>
+    </cue>
+  </cues>
+</mdscript>

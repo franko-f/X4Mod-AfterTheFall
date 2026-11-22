@@ -8,6 +8,22 @@ BUGS:
 
 ## TODO:
 
+### After the 3.1 economy-safety changes are tested and finalised (from the 2026-11-22 compatibility review)
+* B1 Declare the DLCs as optional dependencies in content.xml (ego_dlc_split, ego_dlc_terran, ego_dlc_pirate,
+  ego_dlc_boron, ego_dlc_timelines), so they load before us. Check first how this interacts with scattering
+  abandoned ships: ships from every DLC into sectors from every DLC must still only use what is installed.
+* B4 mapdefaults: replace Cluster_106 `access/@licence` instead of the whole element; create `<resourceareas>`
+  with `if="not(...resourceareas)"` instead of `pos="after"` on identification, so a resource mod doing the
+  same does not end up with two. Needs an in-game check that areas still spawn.
+* B5 `silent="true"` on DLC-only ops, for a clean log when a DLC is missing (hides other mods' breakage too).
+* B6 Move the abandoned ships from 122 adds into vanilla md/placedobjects.xml into our own md file (cue on
+  md.Setup.GameStart, same tutorial guard). Needs an in-game check that the ships appear.
+* B7 (optional) Retarget the 64 Xenon-replaced defence stations in god.xml (keep the vanilla id, change
+  owner/race/select) instead of remove + add, so other mods' patches to those ids keep resolving.
+* B8 Prefix unprefixed ids. Safe now: loadouts eod_abandoned_ship_loadout_* and gamestart eod_galaxy (update
+  placedobjects). Save-breaking, wait for a major version: jobs (terran_destroyer_patrol_l_venus, ...), region
+  macros, god station ids (check whether god ids are read after game start).
+
 
 * Move the default PlayerHQ location to somewhere safe
     * Or should I leave it? It has plot immunity, and it might be a good challenge

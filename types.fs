@@ -141,23 +141,34 @@ type JobLocation = {
     Comparison: string option
 }
 
-/// The <environment> element of a job. Source is the provider-parsed element:
-/// the preferbuild rewrite clones it to preserve any other attributes byte-for-byte.
+/// The <environment> element of a job. Source is the provider-parsed element: the
+/// preferbuild writer diffs its attributes to edit only the flags that change.
 type JobEnvironment = {
     Preferbuilding: bool option
     Buildatshipyard: bool
     Source: XmlSource
 }
 
+/// A job's <ship><select> criteria: which ShipDB (libraries/ships.xml) entries the
+/// job may build. A ShipDB entry matches when the faction is in its faction list,
+/// every select tag is among its tags, and the sizes agree.
+type ShipSelect = {
+    Faction: string // raw, may itself be a bracketed list in a few vanilla jobs
+    Tags: string option // raw bracketed tag list
+    Size: string option
+}
+
 /// A jobs.xml job entry (vanilla, core or DLC), flattened to the facts the job
 /// processing logic reads.
 type Job = {
     Id: string
+    Name: string option // the job's name text reference, e.g. "{20204,3301}"
     Category: JobCategory option
     Quota: JobQuota
     Location: JobLocation
     Environment: JobEnvironment option
-    ShipSelectFaction: string option // flattens job.Ship.Select.Faction
+    ShipSelect: ShipSelect option // job.Ship.Select
+    HasLoadoutQuality: bool // the job's <ship><loadout><quality> exists
     Task: string option // flattens job.Task.Task
     HasSubordinateModifier: bool // the job itself is an escort/subordinate
     SubordinateJobs: string[] option // the jobs of this job's escorts, if any
@@ -172,6 +183,16 @@ type ShipEquipmentSlot = {
     Size: string // small / medium / large / extralarge
     Group: string option
     Tags: Set<string>
+}
+
+/// An entry of the ShipDB (libraries/ships.xml plus DLC files): the selectable ship
+/// kinds that job <select> criteria resolve against.
+type ShipDbEntry = {
+    Id: string
+    Group: string option // the shipgroups.xml group its macro is drawn from
+    Factions: string list
+    Tags: string list
+    Size: string option
 }
 
 /// A ship hull with its parsed equipment slots.
@@ -213,15 +234,96 @@ type SectorResourceGrant = {
     Areas: (string * int) list
 }
 
+/// The four jobs of a builder-guard squad (economy safety B2).
+type GuardRole =
+    | GuardLead // the L destroyer leading the squad, patrolling home space
+    | GuardL2 // the second L: the squad lives while the lead or the L2 lives
+    | GuardMedium // the M escort wing
+    | GuardSmall // the S fighter wing
+
+/// A job's default order and its parameters (name, value).
+type JobOrder = {
+    Order: string
+    Params: (string * string) list
+}
+
+/// A new builder-guard job, decided by X4.Safety (every behavioural field) and rendered
+/// as-is by the jobs writer.
+type GuardJob = {
+    Id: string // atf_<faction>_guard_<lead|l2|m|s>
+    Name: string // job name text reference: a same-select vanilla job's, else a generic role text
+    Faction: string
+    Role: GuardRole
+    Startactive: bool // false: the job never runs on its own
+    Order: JobOrder // the default order
+    Tags: string // category tags
+    Size: string // category size: ship_l / ship_m / ship_s
+    Quota: JobQuota // every scope that is set is written
+    Location: JobLocation
+    BuildAtShipyard: bool
+    Subordinate: bool // modifiers subordinate="true" (an escort job)
+    Commandeerable: bool
+    Select: ShipSelect
+    LoadoutQuality: float // with variation 0 and quantity 1.0
+    Subordinates: string list // the lead's escort jobs (assignment defence); empty for escorts
+}
+
 /// A change to a vanilla job, decided by the jobs logic and written by the data layer.
 type JobDirective =
-    /// Replace the job's <quota> element with these scaled quotas. The writer always
-    /// writes galaxy (0 if absent) and never writes wing.
+    /// Make the job's <quota> exactly these scaled quotas: galaxy (0 if absent) plus
+    /// whichever of maxgalaxy/cluster/sector are set, nothing else (wing is dropped).
+    /// The writer edits only the attributes that differ from vanilla, and writes
+    /// nothing when none do.
     | ReplaceJobQuota of jobId: string * quota: JobQuota
     /// Force the job to be built at shipyards instead of spawning at game start.
-    /// Carries the whole job: the writer clones its existing <environment> (via
-    /// Environment.Source) or adds a fresh one.
+    /// Carries the whole job: the writer sets preferbuilding/buildatshipyard on its
+    /// existing <environment> (attribute edits against Environment.Source) or adds a
+    /// fresh one.
     | SetPreferBuild of job: Job
+    /// Set the job's <ship><loadout><quality> exact and variation exact (attribute
+    /// edits against the vanilla element).
+    | SetLoadoutQuality of jobId: string * quality: float * variation: float
+    /// Add a brand new builder-guard job (all of them go into one <add sel="/jobs">).
+    | AddGuardJob of job: GuardJob
+
+/// One value the generated safety init MD writes into global.$ATF_Safety.
+type SafetyValue =
+    | SafetyTime of seconds: int // rendered as e.g. 180s
+    | SafetyFloat of float
+    | SafetyInt of int
+    | SafetyIntList of int list
+    | SafetyFactionList of string list // rendered as null-safe faction lookups
+
+/// One tunable of global.$ATF_Safety: Key is the table key without the '$'.
+type SafetyTunable = { Key: string; Value: SafetyValue }
+
+/// A ring sector and its two ring neighbours (sector macros).
+type RingTriple = {
+    Sector: string
+    Previous: string
+    Next: string
+}
+
+/// The job ids of one faction's builder-guard squad, as $ATF_Safety.$GuardJobs sees them.
+type GuardSquadJobs = {
+    Faction: string
+    Lead: string
+    L2: string
+    Medium: string
+    Small: string
+}
+
+/// A faction's NPC builder job ids, as $ATF_Safety.$CVJobs sees them (F2 spawns from these).
+type FactionCVJobs = { Faction: string; Jobs: string list }
+
+/// Everything md/atf_safety_init.xml writes, decided by X4.Safety. Every faction the init
+/// names is looked up null-safe (@faction.x), so a missing DLC drops only its own entries.
+type SafetyInitDirective = {
+    Tunables: SafetyTunable list
+    RingTriples: RingTriple list
+    GuardSquads: GuardSquadJobs list
+    CVJobs: FactionCVJobs list
+}
 
 /// The Xenon station templates (mod_templates/object_templates.xml) that vanilla
 /// stations get replaced with.
@@ -233,7 +335,7 @@ type XenonStationKind =
 /// What happens to a vanilla station the mod doesn't leave alone.
 type StationAction =
     | RemoveOriginal
-    | MoveOriginalTo of sector: string // emits two <replace> ops retargeting its location
+    | MoveOriginalTo of sector: string // <replace> ops retargeting its location (macro, and class unless already 'sector')
 
 /// The mod's decision for one vanilla god station.
 type StationDirective = {

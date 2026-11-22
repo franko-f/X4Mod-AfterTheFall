@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  After the Fall - economy safety: trader/miner destination filter (docs/economy-safety-v1-spec.md section 4).
+
+  Called from the patched lib.find.sectors.inrange just before it returns its sorted sector list:
+    <run_script name="'atf.lib.filter.sectors'" result="$atf_spaces">
+      spaces, refsector, ship, mingatedistance, maxgatedistance </run_script>
+  Returns the list, filtered for safe-cohort NPC traders/miners in safe space, otherwise unchanged.
+  The filtered list may be empty (no safe work): the ship then idles and searches again later.
+  A safe-cohort ship that is already in a sector unsafe for it is passed through untouched.
+  No <wait> (and no other blocking action) anywhere: the calling script may never be saved mid-way.
+
+  Routes (spec 4.4, 11) are checked from every origin: the anchor $refsector and, when it differs,
+  the ship's current sector (the ship flies from where it is, not from its anchor).
+
+  Cost: pass-through ships (Xenon miners, player ships, military, vanilla cohort, kill switch off)
+  exit after a handful of O(1) property checks. Filtered calls cost one table lookup per candidate
+  and origin plus, on a route-cache miss, one get_jump_path.
+
+  global.$ATF_RouteCache = table[$version = DangerVersion at creation, $created = player.age,
+                                 {faction} = table[{origin sector} = table[{D} = [r1, r2, r3, r4]]]]
+    index = tier (1/2) for highway-capable ships (S/M, not formation leader), tier + 2 otherwise;
+    value 0 not computed, 1 route safe, 2 route safe thanks to highway cover, 3 route unsafe.
+    A route whose jump path came back empty is "unknown": the candidate is kept and nothing is cached.
+
+  No fallbacks (spec 12): what survives the checks is returned, even if that is nothing.
+-->
+<aiscript name="atf.lib.filter.sectors" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="aiscripts.xsd">
+  <params>
+    <param name="spaces" comment="sorted candidate sector list from lib.find.sectors.inrange"/>
+    <param name="refsector" comment="anchor sector the candidates were measured from (may be null)"/>
+    <param name="ship" comment="the ship the search is for"/>
+    <param name="mingatedistance" default="0" comment="caller's minimum gate distance from the anchor"/>
+    <param name="maxgatedistance" default="1" comment="caller's maximum gate distance from the anchor"/>
+  </params>
+  <interrupts>
+    <library>
+      <!-- spec 4.3. in: $ck (sector), $F (ship true owner), $tier, $danger. out: $cksafe.
+           1. own sector: always safe; 2. owner hostile to F: unsafe; 3. else not flagged for the tier (unscanned = safe). -->
+      <actions name="ATF_SectorSafeForShip">
+        <set_value name="$cksafe" exact="$ck.owner == $F or (not @$F.hasrelation.enemy.{$ck.owner} and not @$danger.{$ck}.$flag.{$tier})"/>
+      </actions>
+    </library>
+  </interrupts>
+  <attention min="unknown">
+    <actions>
+      <set_value name="$cfg" exact="@global.$ATF_Safety"/>
+      <do_if value="not $cfg">
+        <return value="$spaces"/>
+      </do_if>
+      <do_if value="not $cfg.$Stats?">
+        <set_value name="$cfg.$Stats" exact="table[]"/>
+      </do_if>
+      <set_value name="$stats" exact="$cfg.$Stats"/>
+      <set_value name="$stats.$FilterCalls" exact="@$stats.$FilterCalls + 1"/>
+
+      <!-- 4.1 pass-through: cheapest checks first; a missing tunable means "do nothing" -->
+      <set_value name="$F" exact="@$ship.trueowner"/>
+      <do_if value="not @$cfg.$Enabled or not $F or not @$spaces.count or $ship.isplayerowned or not $cfg.$ExcludedFactions? or $cfg.$ExcludedFactions.indexof.{$F}">
+        <set_value name="$stats.$FilterPassThrough" exact="@$stats.$FilterPassThrough + 1"/>
+        <return value="$spaces"/>
+      </do_if>
+      <do_if value="($ship.primarypurpose != purpose.trade and $ship.primarypurpose != purpose.mine) or not $ship.isjobship">
+        <set_value name="$stats.$FilterPassThrough" exact="@$stats.$FilterPassThrough + 1"/>
+        <return value="$spaces"/>
+      </do_if>
+      <do_if value="not $cfg.$CohortModulus? or not $cfg.$CohortVanillaBelow? or not $cfg.$TierModulus? or not $cfg.$TierOneBelow?">
+        <set_value name="$stats.$FilterPassThrough" exact="@$stats.$FilterPassThrough + 1"/>
+        <return value="$spaces"/>
+      </do_if>
+      <set_value name="$seedabs" exact="abs($ship.seed)"/>
+      <do_if value="($seedabs % $cfg.$CohortModulus lt $cfg.$CohortVanillaBelow) or @$ship.commander.isclass.buildstorage">
+        <set_value name="$stats.$FilterPassThrough" exact="@$stats.$FilterPassThrough + 1"/>
+        <return value="$spaces"/>
+      </do_if>
+
+      <!-- safe cohort from here on -->
+      <set_value name="$stats.$FilterSafe" exact="@$stats.$FilterSafe + 1"/>
+      <!-- 4.2 tier -->
+      <set_value name="$tier" exact="if $seedabs % $cfg.$TierModulus lt $cfg.$TierOneBelow then 1 else 2"/>
+      <set_value name="$danger" exact="@global.$ATF_Danger"/>
+      <!-- highway cover possible: S/M and not a formation leader (formation leaders do not use local highways) -->
+      <set_value name="$cover" exact="$ship.isclass.{[class.ship_s, class.ship_m]} and not $ship.isformationleader"/>
+      <set_value name="$combo" exact="if $cover then $tier else $tier + 2"/>
+
+      <!-- a ship that is already in a sector unsafe for it is left alone: any destination and any route
+           is fine, since getting anywhere (or doing any task) beats staying (user rule, spec 12) -->
+      <set_value name="$shipsector" exact="if @$ship.zone.issuperhighway then @$ship.zone.destination.sector else @$ship.sector"/>
+      <do_if value="@$shipsector.isclass.sector">
+        <set_value name="$ck" exact="$shipsector"/>
+        <include_interrupt_actions ref="ATF_SectorSafeForShip"/>
+        <do_if value="not $cksafe">
+          <set_value name="$stats.$FilterInDanger" exact="@$stats.$FilterInDanger + 1"/>
+          <return value="$spaces"/>
+        </do_if>
+      </do_if>
+
+      <!-- route origins: the anchor, plus the ship's current sector when it differs (spec 11) -->
+      <set_value name="$origins" exact="[]"/>
+      <do_if value="$refsector">
+        <append_to_list name="$origins" exact="$refsector"/>
+      </do_if>
+      <do_if value="@$shipsector.isclass.sector and $shipsector != $refsector">
+        <append_to_list name="$origins" exact="$shipsector"/>
+      </do_if>
+
+      <!-- 4.5 route cache: dropped when DangerVersion changed (or after one sweep interval, which also
+           bounds staleness from ownership/relation changes that do not change a danger flag) -->
+      <do_if value="$origins.count">
+        <set_value name="$version" exact="if $cfg.$DangerVersion? then $cfg.$DangerVersion else 0"/>
+        <set_value name="$maxage" exact="if $cfg.$SweepInterval? then $cfg.$SweepInterval else 180s"/>
+        <do_if value="not global.$ATF_RouteCache? or global.$ATF_RouteCache.$version != $version or (player.age - global.$ATF_RouteCache.$created gt $maxage)">
+          <set_value name="global.$ATF_RouteCache" exact="table[$version = $version, $created = player.age]"/>
+        </do_if>
+        <set_value name="$cache" exact="global.$ATF_RouteCache"/>
+        <do_if value="not $cache.{$F}?">
+          <set_value name="$cache.{$F}" exact="table[]"/>
+        </do_if>
+        <set_value name="$fc" exact="$cache.{$F}"/>
+        <set_value name="$rings" exact="@$cfg.$RingTriples"/>
+      </do_if>
+
+      <set_value name="$result" exact="[]"/>
+      <do_for_each name="$D" in="$spaces">
+        <do_if value="not @$D.isclass.sector">
+          <!-- not expected; keep vanilla behaviour for anything that is not a sector -->
+          <append_to_list name="$result" exact="$D"/>
+        </do_if>
+        <do_else>
+          <set_value name="$ck" exact="$D"/>
+          <include_interrupt_actions ref="ATF_SectorSafeForShip"/>
+          <do_if value="not $cksafe">
+            <set_value name="$stats.$FilterDroppedDanger" exact="@$stats.$FilterDroppedDanger + 1"/>
+          </do_if>
+          <do_else>
+            <!-- 4.4 route check from every origin (none to check when D is the origin), cached per origin.
+                 $rsd = worst result over the origins: 3 unsafe, 2 covered, else keep -->
+            <set_value name="$rsd" exact="1"/>
+            <do_for_each name="$org" in="$origins">
+              <do_if value="$org != $D">
+                <do_if value="not $fc.{$org}?">
+                  <set_value name="$fc.{$org}" exact="table[]"/>
+                </do_if>
+                <set_value name="$rc" exact="$fc.{$org}"/>
+                <set_value name="$rs" exact="@$rc.{$D}.{$combo}"/>
+                <do_if value="$rs">
+                  <set_value name="$stats.$RouteCacheHits" exact="@$stats.$RouteCacheHits + 1"/>
+                </do_if>
+                <do_else>
+                  <set_value name="$stats.$RouteCacheMisses" exact="@$stats.$RouteCacheMisses + 1"/>
+                  <remove_value name="$path"/>
+                  <get_jump_path component="$path" multiple="true" uselocalhighways="$cover">
+                    <start object="$org"/>
+                    <end object="$D"/>
+                  </get_jump_path>
+                  <do_if value="not @$path.count">
+                    <!-- no path: unknown, keep the candidate, do not cache -->
+                    <set_value name="$rs" exact="0"/>
+                  </do_if>
+                  <do_else>
+                    <!-- map path elements to sectors, drop consecutive duplicates; first = origin, last = D -->
+                    <set_value name="$seq" exact="[$org]"/>
+                    <do_for_each name="$pe" in="$path">
+                      <set_value name="$pes" exact="if @$pe.isclass.sector then $pe else @$pe.sector"/>
+                      <do_if value="$pes and $pes != $seq.last">
+                        <append_to_list name="$seq" exact="$pes"/>
+                      </do_if>
+                    </do_for_each>
+                    <do_if value="$seq.last != $D">
+                      <append_to_list name="$seq" exact="$D"/>
+                    </do_if>
+                    <set_value name="$rs" exact="1"/>
+                    <!-- every intermediate sector B must be safe, or covered by the ring highway -->
+                    <do_all exact="$seq.count - 2" counter="$k">
+                      <set_value name="$ck" exact="$seq.{$k + 1}"/>
+                      <include_interrupt_actions ref="ATF_SectorSafeForShip"/>
+                      <do_if value="not $cksafe">
+                        <set_value name="$covered" exact="false"/>
+                        <do_if value="$cover and @$rings.{$ck}.count">
+                          <set_value name="$pa" exact="$seq.{$k}"/>
+                          <set_value name="$pc" exact="$seq.{$k + 2}"/>
+                          <do_for_each name="$pair" in="$rings.{$ck}">
+                            <do_if value="($pair.{1} == $pa and $pair.{2} == $pc) or ($pair.{1} == $pc and $pair.{2} == $pa)">
+                              <set_value name="$covered" exact="true"/>
+                              <break/>
+                            </do_if>
+                          </do_for_each>
+                        </do_if>
+                        <do_if value="$covered">
+                          <set_value name="$rs" exact="2"/>
+                        </do_if>
+                        <do_else>
+                          <set_value name="$rs" exact="3"/>
+                          <break/>
+                        </do_else>
+                      </do_if>
+                    </do_all>
+                    <do_if value="not $rc.{$D}?">
+                      <set_value name="$rc.{$D}" exact="[0, 0, 0, 0]"/>
+                    </do_if>
+                    <set_value name="$rc.{$D}.{$combo}" exact="$rs"/>
+                  </do_else>
+                </do_else>
+                <do_if value="$rs == 3">
+                  <set_value name="$rsd" exact="3"/>
+                  <break/>
+                </do_if>
+                <do_elseif value="$rs == 2">
+                  <set_value name="$rsd" exact="2"/>
+                </do_elseif>
+              </do_if>
+            </do_for_each>
+            <do_if value="$rsd == 3">
+              <set_value name="$stats.$FilterDroppedRoute" exact="@$stats.$FilterDroppedRoute + 1"/>
+            </do_if>
+            <do_else>
+              <do_if value="$rsd == 2">
+                <set_value name="$stats.$FilterHighwayCovered" exact="@$stats.$FilterHighwayCovered + 1"/>
+              </do_if>
+              <append_to_list name="$result" exact="$D"/>
+            </do_else>
+          </do_else>
+        </do_else>
+      </do_for_each>
+
+      <!-- no fallbacks: a ship in safe space never leaves it for an unsafe trade (that is what the vanilla
+           cohort is for). An empty list is a normal answer: vanilla trade and mining routines then idle
+           where the ship is and search again later (order.trade.routine.xml "cannot operate", spec 12) -->
+      <do_if value="not $result.count">
+        <set_value name="$stats.$FilterNoSafeWork" exact="@$stats.$FilterNoSafeWork + 1"/>
+      </do_if>
+      <return value="$result"/>
+    </actions>
+  </attention>
+</aiscript>

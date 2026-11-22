@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- After the Fall - economy safety (docs/economy-safety-v1-spec.md sections 4 and 11): the one-op hook.
+     Lets aiscripts/atf.lib.filter.sectors filter the sorted sector list handed to NPC traders and
+     miners just before it is returned. The distance-table return (Middleman, Salvage) is untouched.
+     The result goes into a temporary variable and replaces $spaces only when it is a list (an empty list
+     is a real answer: no safe work), so a failing or missing filter script leaves vanilla behaviour
+     intact. Anchored on the branch's only return, not on its value text. -->
+<diff>
+  <add sel="/aiscript/attention/actions/do_else/return" pos="before">
+    <run_script name="'atf.lib.filter.sectors'" result="$atf_spaces">
+      <param name="spaces" value="$spaces"/>
+      <param name="refsector" value="$refsector"/>
+      <param name="ship" value="$thisship"/>
+      <param name="mingatedistance" value="$mingatedistance"/>
+      <param name="maxgatedistance" value="$maxgatedistance"/>
+    </run_script>
+    <do_if value="$atf_spaces? and typeof $atf_spaces == datatype.list">
+      <set_value name="$spaces" exact="$atf_spaces"/>
+    </do_if>
+    <remove_value name="$atf_spaces"/>
+  </add>
+</diff>

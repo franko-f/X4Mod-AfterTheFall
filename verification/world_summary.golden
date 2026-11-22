@@ -1,3 +1,11 @@
+== aiscripts/atf.lib.filter.sectors.xml (3) ==
+op attention 
+op interrupts 
+op params 
+
+== aiscripts/lib.find.sectors.inrange.xml (1) ==
+op add /aiscript/attention/actions/do_else/return
+
 == extensions/ego_dlc_boron/maps/xu_ep2_universe/dlc_boron_clusters.xml (6) ==
 region Cluster_606_macro: atf_asteroid_field_high @ (-64863,3588,50600)
 region Cluster_606_macro: atf_helium_highyield_field @ (-637859,-3762,-41818073)
@@ -75,7 +83,7 @@ plan atf_scrap_cross entries=129
 op add /gamestarts
 op add /gamestarts/groups
 
-== libraries/god.xml (809) ==
+== libraries/god.xml (760) ==
 product-add xen_solar_Cluster_100_sector001_macro ware=energycells owner=xenon @ sector:Cluster_100_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_104_sector001_macro ware=energycells owner=xenon @ sector:Cluster_104_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_108_sector003_macro ware=energycells owner=xenon @ sector:Cluster_108_sector003_macro galaxy=2 sector=2
@@ -89,13 +97,10 @@ product-add xen_solar_Cluster_705_sector001_macro ware=energycells owner=xenon @
 product-add xen_solar_Cluster_720_sector001_macro ware=energycells owner=xenon @ sector:Cluster_720_sector001_macro galaxy=2 sector=2
 product-quota ant_advancedcomposites galaxy=1
 product-quota ant_advancedelectronics galaxy=1
-product-quota ant_antimattercells galaxy=1
 product-quota ant_antimatterconverters galaxy=1
 product-quota ant_claytronics galaxy=1
-product-quota ant_dronecomponents galaxy=1
 product-quota ant_energycells galaxy=2
 product-quota ant_engineparts galaxy=1
-product-quota ant_fieldcoils galaxy=1
 product-quota ant_foodrations galaxy=1
 product-quota ant_graphene galaxy=1
 product-quota ant_hullparts galaxy=2
@@ -119,18 +124,13 @@ product-quota ant_weaponcomponents galaxy=1
 product-quota ant_wheat galaxy=1
 product-quota arg_advancedcomposites galaxy=1
 product-quota arg_advancedelectronics galaxy=1
-product-quota arg_advancedelectronics_new galaxy=1
 product-quota arg_antimattercells galaxy=1
 product-quota arg_antimatterconverters galaxy=1
 product-quota arg_claytronics galaxy=1
 product-quota arg_dlc_split_energycells galaxy=1
 product-quota arg_dlc_split_foodrations galaxy=1
-product-quota arg_dlc_split_meat galaxy=1
 product-quota arg_dlc_split_medicalsupplies galaxy=1
-product-quota arg_dlc_split_spacefuel galaxy=1
 product-quota arg_dlc_split_spices galaxy=1
-product-quota arg_dlc_split_water galaxy=1
-product-quota arg_dlc_split_wheat galaxy=1
 product-quota arg_dronecomponents galaxy=1
 product-quota arg_energycells galaxy=2
 product-quota arg_engineparts galaxy=1
@@ -145,7 +145,6 @@ product-quota arg_missilecomponents galaxy=1
 product-quota arg_plasmaconductors galaxy=1
 product-quota arg_quantumtubes galaxy=1
 product-quota arg_refinedmetals galaxy=1
-product-quota arg_refinedmetals_new galaxy=1
 product-quota arg_scanningarrays galaxy=1
 product-quota arg_shieldcomponents galaxy=1
 product-quota arg_siliconwafers galaxy=2
@@ -154,37 +153,26 @@ product-quota arg_spacefuel galaxy=1
 product-quota arg_spices galaxy=1
 product-quota arg_superfluidcoolant galaxy=1
 product-quota arg_turretcomponents galaxy=1
-product-quota arg_turretcomponents_new galaxy=1
 product-quota arg_water galaxy=1
-product-quota arg_water_new galaxy=1
 product-quota arg_weaponcomponents galaxy=1
 product-quota arg_wheat galaxy=1
 product-quota bor_advancedcomposites galaxy=1
-product-quota bor_advancedelectronics galaxy=1
 product-quota bor_antimattercells galaxy=1
-product-quota bor_antimatterconverters galaxy=1
 product-quota bor_bofu galaxy=1
 product-quota bor_bogas galaxy=1
 product-quota bor_claytronics galaxy=1
-product-quota bor_dronecomponents galaxy=1
 product-quota bor_energycells galaxy=1
-product-quota bor_engineparts galaxy=1
-product-quota bor_fieldcoils galaxy=1
 product-quota bor_graphene galaxy=1
 product-quota bor_hullparts galaxy=2
 product-quota bor_medicalsupplies galaxy=1
 product-quota bor_microchips galaxy=1
-product-quota bor_missilecomponents galaxy=1
 product-quota bor_plankton galaxy=1
 product-quota bor_plasmaconductors galaxy=1
 product-quota bor_quantumtubes galaxy=1
 product-quota bor_refinedmetals galaxy=1
-product-quota bor_scanningarrays galaxy=1
-product-quota bor_shieldcomponents galaxy=1
 product-quota bor_siliconwafers galaxy=1
 product-quota bor_smartchips galaxy=1
 product-quota bor_superfluidcoolant galaxy=1
-product-quota bor_turretcomponents galaxy=1
 product-quota bor_water galaxy=1
 product-quota bor_weaponcomponents galaxy=1
 product-quota frf_advancedcomposites galaxy=1
@@ -245,41 +233,25 @@ product-quota hol_turretcomponents galaxy=1
 product-quota hol_water galaxy=1
 product-quota hol_weaponcomponents galaxy=1
 product-quota par_advancedcomposites galaxy=1
-product-quota par_advancedcomposites_new galaxy=1
 product-quota par_advancedelectronics galaxy=1
 product-quota par_advancedelectronics_new galaxy=1
 product-quota par_antimattercells galaxy=1
-product-quota par_antimattercells_new galaxy=1
 product-quota par_antimatterconverters galaxy=1
 product-quota par_claytronics galaxy=1
-product-quota par_dlc_split_antimatterconverters galaxy=1
-product-quota par_dlc_split_energycells galaxy=1
-product-quota par_dlc_split_engineparts galaxy=1
-product-quota par_dlc_split_hullparts galaxy=1
-product-quota par_dlc_split_shieldcomponents galaxy=1
-product-quota par_dlc_split_turretcomponents galaxy=1
-product-quota par_dlc_split_weaponcomponents galaxy=1
 product-quota par_dronecomponents galaxy=1
 product-quota par_energycells galaxy=1
 product-quota par_engineparts galaxy=1
-product-quota par_fieldcoils galaxy=1
 product-quota par_graphene galaxy=1
-product-quota par_graphene_new galaxy=1
 product-quota par_hullparts galaxy=2
 product-quota par_majasnails galaxy=1
-product-quota par_majasnails_new galaxy=1
 product-quota par_medicalsupplies galaxy=3
-product-quota par_medicalsupplies_new galaxy=1
 product-quota par_microchips galaxy=1
 product-quota par_missilecomponents galaxy=1
 product-quota par_plasmaconductors galaxy=1
 product-quota par_quantumtubes galaxy=2
 product-quota par_refinedmetals galaxy=1
 product-quota par_scanningarrays galaxy=1
-product-quota par_scanningarrays_new galaxy=1
-product-quota par_shieldcomponents galaxy=1
 product-quota par_siliconwafers galaxy=1
-product-quota par_siliconwafers_new galaxy=1
 product-quota par_smartchips galaxy=2
 product-quota par_sojabeans galaxy=1
 product-quota par_sojahusk galaxy=1
@@ -298,17 +270,11 @@ product-quota pio_medicalsupplies_neptune galaxy=1
 product-quota pio_medicalsupplies_pluto galaxy=1
 product-quota pio_metallicmicrolattice galaxy=1
 product-quota pio_metallicmicrolattice_neptune galaxy=1
-product-quota pio_metallicmicrolattice_oortcloud galaxy=1
-product-quota pio_metallicmicrolattice_pluto galaxy=1
 product-quota pio_proteinpaste galaxy=1
-product-quota pio_proteinpaste_neptune galaxy=1
 product-quota pio_siliconcarbide galaxy=1
 product-quota pio_siliconcarbide_neptune galaxy=1
-product-quota pio_siliconcarbide_oortcloud galaxy=1
-product-quota pio_siliconcarbide_pluto galaxy=1
 product-quota pio_stimulants galaxy=1
 product-quota pio_terranmre galaxy=1
-product-quota pio_terranmre_neptune galaxy=1
 product-quota pio_terranmre_pluto galaxy=1
 product-quota pir_spacefuel galaxy=3
 product-quota rip_energycells_tide galaxy=6
@@ -345,24 +311,18 @@ product-quota tel_advancedcomposites galaxy=1
 product-quota tel_advancedelectronics galaxy=1
 product-quota tel_advancedelectronics_new galaxy=1
 product-quota tel_antimattercells galaxy=1
-product-quota tel_antimattercells_new galaxy=1
 product-quota tel_antimatterconverters galaxy=1
 product-quota tel_claytronics galaxy=1
 product-quota tel_claytronics_new galaxy=1
-product-quota tel_dlc_split_advancedelectronics galaxy=1
 product-quota tel_dlc_split_siliconwafers galaxy=1
 product-quota tel_dlc_split_teladianium galaxy=1
-product-quota tel_dlc_split_weaponcomponents galaxy=1
 product-quota tel_dronecomponents galaxy=1
 product-quota tel_energycells galaxy=1
-product-quota tel_energycells_new galaxy=1
 product-quota tel_engineparts galaxy=2
 product-quota tel_fieldcoils galaxy=1
 product-quota tel_graphene galaxy=1
-product-quota tel_graphene_new galaxy=1
 product-quota tel_hullparts galaxy=4
 product-quota tel_medicalsupplies galaxy=4
-product-quota tel_medicalsupplies_new galaxy=1
 product-quota tel_microchips galaxy=2
 product-quota tel_missilecomponents galaxy=1
 product-quota tel_nostropoil galaxy=1
@@ -373,7 +333,6 @@ product-quota tel_scanningarrays galaxy=2
 product-quota tel_shieldcomponents galaxy=1
 product-quota tel_siliconwafers galaxy=1
 product-quota tel_smartchips galaxy=3
-product-quota tel_smartchips_new galaxy=1
 product-quota tel_spaceweed galaxy=2
 product-quota tel_spices galaxy=1
 product-quota tel_sunriseflowers galaxy=2
@@ -886,7 +845,55 @@ station-remove ter_logisticsdock_cluster_110_sector001
 station-remove ter_supplybase_cluster_108_sector001
 station-remove ter_supportstation_cluster_104_sector002
 
-== libraries/jobs.xml (109) ==
+== libraries/jobs.xml (191) ==
+job-add atf_antigone_guard_l2
+job-add atf_antigone_guard_lead
+job-add atf_antigone_guard_m
+job-add atf_antigone_guard_s
+job-add atf_argon_guard_l2
+job-add atf_argon_guard_lead
+job-add atf_argon_guard_m
+job-add atf_argon_guard_s
+job-add atf_boron_guard_l2
+job-add atf_boron_guard_lead
+job-add atf_boron_guard_m
+job-add atf_boron_guard_s
+job-add atf_freesplit_guard_l2
+job-add atf_freesplit_guard_lead
+job-add atf_freesplit_guard_m
+job-add atf_freesplit_guard_s
+job-add atf_holyorder_guard_l2
+job-add atf_holyorder_guard_lead
+job-add atf_holyorder_guard_m
+job-add atf_holyorder_guard_s
+job-add atf_ministry_guard_l2
+job-add atf_ministry_guard_lead
+job-add atf_ministry_guard_m
+job-add atf_ministry_guard_s
+job-add atf_paranid_guard_l2
+job-add atf_paranid_guard_lead
+job-add atf_paranid_guard_m
+job-add atf_paranid_guard_s
+job-add atf_pioneers_guard_l2
+job-add atf_pioneers_guard_lead
+job-add atf_pioneers_guard_m
+job-add atf_pioneers_guard_s
+job-add atf_split_guard_l2
+job-add atf_split_guard_lead
+job-add atf_split_guard_m
+job-add atf_split_guard_s
+job-add atf_teladi_guard_l2
+job-add atf_teladi_guard_lead
+job-add atf_teladi_guard_m
+job-add atf_teladi_guard_s
+job-add atf_terran_guard_l2
+job-add atf_terran_guard_lead
+job-add atf_terran_guard_m
+job-add atf_terran_guard_s
+job-add atf_trinity_guard_l2
+job-add atf_trinity_guard_lead
+job-add atf_trinity_guard_m
+job-add atf_trinity_guard_s
 job-add terran_battleship_patrol_xl_mercury
 job-add terran_destroyer_patrol_l_venus
 job-add xenon_carrier_patrol_xl_border_zone_defence_atf_terran_asteroid
@@ -952,10 +959,44 @@ job-preferbuild zyarth_destroyer_patrol_l_border_sector preferbuilding=true buil
 job-preferbuild zyarth_destroyer_patrol_l_border_sector_colonial preferbuilding=true buildatshipyard=true
 job-preferbuild zyarth_destroyer_patrol_l_comp preferbuilding=true buildatshipyard=true
 job-preferbuild zyarth_destroyer_patrol_l_comp_mission preferbuilding=true buildatshipyard=true
+job-quality antigone_construction_vessel_xl exact=1.0 variation=0.0
+job-quality antigone_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality antigone_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality argon_construction_vessel_xl exact=1.0 variation=0.0
+job-quality argon_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality argon_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality boron_construction_vessel_xl exact=1.0 variation=0.0
+job-quality boron_construction_vessel_xl_border_only exact=1.0 variation=0.0
+job-quality boron_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality freesplit_construction_vessel_xl exact=1.0 variation=0.0
+job-quality freesplit_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality freesplit_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality holyorder_construction_vessel_xl exact=1.0 variation=0.0
+job-quality holyorder_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality holyorder_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality ministry_construction_vessel_xl exact=1.0 variation=0.0
+job-quality ministry_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality ministry_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality paranid_construction_vessel_xl exact=1.0 variation=0.0
+job-quality paranid_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality paranid_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality pioneers_construction_vessel_xl exact=1.0 variation=0.0
+job-quality pioneers_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality pioneers_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality teladi_construction_vessel_xl exact=1.0 variation=0.0
+job-quality teladi_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality teladi_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality terran_construction_vessel_xl exact=1.0 variation=0.0
+job-quality terran_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality terran_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality trinity_construction_vessel_xl exact=1.0 variation=0.0
+job-quality trinity_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality trinity_construction_vessel_xl_playeronly exact=1.0 variation=0.0
+job-quality zyarth_construction_vessel_xl exact=1.0 variation=0.0
+job-quality zyarth_construction_vessel_xl_focused exact=1.0 variation=0.0
+job-quality zyarth_construction_vessel_xl_playeronly exact=1.0 variation=0.0
 job-quota fallensplit_marauder_mixed_cluster galaxy=6 sector=1
 job-quota fallensplit_raider_mixed_cluster galaxy=15 sector=3
-job-quota scaleplate_patrol_l_cluster_anarchy_aggresive galaxy=1 sector=1
-job-quota scaleplate_patrol_l_cluster_anarchy_port galaxy=1 sector=1
 job-quota scaleplate_patrol_m_cluster_anarchy_aggresive galaxy=2 sector=2
 job-quota scaleplate_patrol_s_cluster_anarchy_aggresive galaxy=3 sector=1
 job-quota scaleplate_plunderer_l_cluster galaxy=4 sector=1
@@ -1103,6 +1144,15 @@ region Cluster_714_macro: atf_helium_highyield_field @ (17931,2951,41697)
 region Cluster_714_macro: atf_methane_highyield_field @ (17973,-433,57683)
 
 == md/afterfallmod_resource_retrofit.xml (1) ==
+op cues 
+
+== md/atf_builders.xml (1) ==
+op cues 
+
+== md/atf_danger.xml (1) ==
+op cues 
+
+== md/atf_safety_init.xml (1) ==
 op cues 
 
 == md/factionlogic.xml (2) ==

@@ -450,7 +450,13 @@ let generate_god_file (filename: string) =
         allStations
         |> List.choose (fun station -> processStation station stationsToMove)
 
-    let productDirectives = allProducts |> List.choose processProduct
+    // A decided quota equal to the vanilla one (e.g. a quota already at the minimum)
+    // changes nothing, so it isn't written.
+    let productDirectives =
+        allProducts
+        |> List.choose (fun product ->
+            processProduct product
+            |> Option.filter (fun directive -> directive.QuotaType <> "galaxy" || directive.Quota <> product.QuotaGalaxy))
 
     let bastionPlans, bastionStations = gateBastions ()
     writeConstructionPlans bastionPlans

@@ -88,6 +88,37 @@ let replaceOp (sel: string) (content: obj) =
 let removeOp (sel: string) =
     new XElement(XName.Get "remove", new XAttribute(XName.Get "sel", sel))
 
+/// <add sel="..." type="@name">value</add> - adds an attribute the selected element lacks.
+let addAttributeOp (sel: string) (name: string) (value: string) =
+    new XElement(
+        XName.Get "add",
+        new XAttribute(XName.Get "sel", sel),
+        new XAttribute(XName.Get "type", "@" + name),
+        value
+    )
+
+/// The attribute-level operations that turn the attributes of `current` (the vanilla
+/// element `sel` selects) into `target`, touching nothing else: a replace of
+/// sel/@name for each changed value, an add type="@name" for each missing one and,
+/// with removeUnlisted, a remove of sel/@name for each attribute `target` doesn't
+/// list. Empty when the element already matches, so no-op edits are never written.
+/// Edits this narrow keep other mods' changes to the same element intact, where a
+/// whole-element replace would silently revert them.
+let attributeOps (sel: string) (current: XElement) (target: (string * string) list) (removeUnlisted: bool) = [
+    for name, value in target do
+        match current.Attribute(XName.Get name) with
+        | null -> yield addAttributeOp sel name value
+        | attribute when attribute.Value = value -> ()
+        | _ -> yield replaceOp $"{sel}/@{name}" value
+
+    if removeUnlisted then
+        for attribute in current.Attributes() do
+            let name = attribute.Name.LocalName
+
+            if not (List.exists (fun (listed, _) -> listed = name) target) then
+                yield removeOp $"{sel}/@{name}"
+]
+
 
 // The output trees are assembled from many sources - interpolated string templates,
 // provider-parsed vanilla clones, hand written seed files and code built elements -
@@ -127,3 +158,72 @@ let copyFileToAllDLCs (filename: string) =
     for dlc in dlcs do
         copyFileToDlc dlc filename
         printfn "Copied %s to mod directory." filename
+
+
+// ==== Release zip ====
+// The packaged mod, ready to upload: mod/after_the_fall-9.0_v<version>.zip with the
+// after_the_fall/ folder at the zip root (the layout of the earlier releases), minus
+// dotfiles (.DS_Store and friends). Entries are sorted and stamped with the
+// content.xml date, so the same output always gives the same zip bytes.
+
+/// content.xml's version="310" read as a release number: "3.1.0" (the last two digits
+/// are minor and patch, the rest is the major).
+let releaseVersion (contentVersion: string) =
+    let digits = contentVersion.Trim()
+
+    if digits.Length < 3 || not (Seq.forall System.Char.IsDigit digits) then
+        failwith $"content.xml version {contentVersion} is not a number of at least three digits"
+
+    $"{int digits.[.. digits.Length - 3]}.{digits.[digits.Length - 2]}.{digits.[digits.Length - 1]}"
+
+let writeReleaseZip () =
+    let content = XDocument.Load(modOutDirectory + "/content.xml").Root
+    let version = releaseVersion (content.Attribute(XName.Get "version").Value)
+
+    let stamp =
+        match content.Attribute(XName.Get "date") with
+        | null -> System.DateTimeOffset(2026, 1, 1, 0, 0, 0, System.TimeSpan.Zero)
+        | date ->
+            System.DateTimeOffset.ParseExact(date.Value, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+
+    let modDirectory = System.IO.DirectoryInfo(modOutDirectory)
+    let rootName = modDirectory.Name // after_the_fall
+    let zipPath = System.IO.Path.Combine(modDirectory.Parent.FullName, $"{rootName}-9.0_v{version}.zip")
+
+    let isHidden (relative: string) =
+        relative.Split('/') |> Array.exists (fun part -> part.StartsWith ".")
+
+    let relative (path: string) =
+        System.IO.Path.GetRelativePath(modDirectory.FullName, path).Replace('\\', '/')
+
+    // (entry name, Some file path | None for a directory), sorted by entry name
+    let entries =
+        [
+            yield rootName + "/", None
+            for directory in modDirectory.EnumerateDirectories("*", System.IO.SearchOption.AllDirectories) do
+                let name = relative directory.FullName
+                if not (isHidden name) then
+                    yield $"{rootName}/{name}/", None
+            for file in modDirectory.EnumerateFiles("*", System.IO.SearchOption.AllDirectories) do
+                let name = relative file.FullName
+                if not (isHidden name) then
+                    yield $"{rootName}/{name}", Some file.FullName
+        ]
+        |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
+
+    use stream = new System.IO.FileStream(zipPath, System.IO.FileMode.Create)
+    use zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create)
+
+    for name, source in entries do
+        let entry = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.Optimal)
+        entry.LastWriteTime <- stamp
+
+        match source with
+        | None -> entry.ExternalAttributes <- (0o40755 <<< 16) ||| 0x10 // drwxr-xr-x, MS-DOS directory bit
+        | Some path ->
+            entry.ExternalAttributes <- 0o100644 <<< 16 // -rw-r--r--
+            use input = System.IO.File.OpenRead path
+            use output = entry.Open()
+            input.CopyTo output
+
+    printfn "Wrote release zip %s (%d entries)" zipPath (List.length entries)

@@ -6,7 +6,10 @@ Three capabilities, used by the CLI tools in this folder:
   - apply_diff() / merge() / build_virtual_doc():
                  reproduce the game's file layering - base file, then each
                  extension's same-path file applied in load order (diff files
-                 patch, plain files with a matching root merge their children)
+                 patch, plain files with a matching root merge their children).
+                 Diff ops: add (children, pos=before/after/prepend, or an
+                 attribute via type="@name"), replace / remove (elements or
+                 /@attr targets), with if="cond" and silent="true" honoured
   - canonical(): normalise a document for order-insensitive comparison, applying
                  the explicit "order does not matter here" rules below
 
@@ -154,17 +157,65 @@ def _parent_map(root):
 # ---------------------------------------------------------------------------
 
 
-def apply_diff(base_root, diff_root, source, strict=True):
+# The attributes each diff operation may carry (diff.xsd). 'type' is add-only: it
+# names the attribute an <add> creates on the selected element (type="@name", the
+# value is the op's text). 'if' is a condition evaluated against the document being
+# patched: the op is applied only when it holds. 'silent' suppresses the game's error
+# when the selector matches nothing (the op is then skipped).
+OP_ATTRIBUTES = {
+    "add": {"sel", "pos", "type", "if", "silent"},
+    "replace": {"sel", "if", "silent"},
+    "remove": {"sel", "if", "silent"},
+}
+_TYPE_RE = re.compile(r"^@([\w.-]+)$")
+_NOT_COND_RE = re.compile(r"^not\((.*)\)$")
+
+
+def is_true(value):
+    """xs:boolean truth: 'true' or '1'."""
+    return (value or "").strip() in ("true", "1")
+
+
+def condition_holds(root, cond):
+    """Evaluate a diff op's if="..." condition (diff.xsd xpath-cond: a path,
+    not(path), or a constant function) against the document being patched.
+    A path holds when it selects at least one node."""
+    cond = cond.strip()
+    m = _NOT_COND_RE.match(cond)
+    if m:
+        return not condition_holds(root, m.group(1))
+    if cond == "true()":
+        return True
+    if cond == "false()":
+        return False
+    nodes, attr = resolve(root, cond)
+    if attr is not None:
+        return any(node.get(attr) is not None for node in nodes)
+    return bool(nodes)
+
+
+def apply_diff(base_root, diff_root, source, strict=True, stats=None):
     """Apply an X4 <diff> document to base_root (mutating it).
 
     strict=True (our generated files): every op must resolve to exactly one
-    node. strict=False (vanilla DLC layering): ops may match several nodes -
-    vanilla diffs use [... or ...] selectors with multiple targets - and the
-    op is applied to all of them; only zero matches is a problem.
+    node - silent="true" included: the selector audit still requires every
+    selector of ours to hit in the vanilla world, silent only changes what the
+    game does when it doesn't. strict=False (vanilla DLC layering): ops may
+    match several nodes - vanilla diffs use [... or ...] selectors with
+    multiple targets - and the op is applied to all of them; zero matches is a
+    problem unless the op is silent (then it is skipped, as the game does).
+
+    An op whose if="..." condition does not hold is skipped in both modes (that
+    is its meaning, not a miss). stats, if given, counts applied / skipped ops.
 
     Returns a list of problem strings.
     """
     problems = []
+    if stats is None:
+        stats = {}
+    for key in ("applied", "skipped_if", "skipped_silent"):
+        stats.setdefault(key, 0)
+
     for op in diff_root:
         if not is_element(op):
             continue  # comments between ops
@@ -177,15 +228,36 @@ def apply_diff(base_root, diff_root, source, strict=True):
             problems.append(f"{source}: <{op.tag}> without sel attribute")
             continue
 
+        unknown = sorted(set(op.attrib) - OP_ATTRIBUTES[op.tag])
+        if unknown and strict:
+            problems.append(f"{source}: <{op.tag}> has attribute(s) diff.xsd does not allow"
+                            f" ({', '.join(unknown)}): {sel}")
+            continue
+
+        silent = is_true(op.get("silent"))
+        cond = op.get("if")
+        if cond is not None:
+            try:
+                holds = condition_holds(base_root, cond)
+            except ValueError as ex:
+                problems.append(f"{source}: if={cond!r}: {ex}")
+                continue
+            if not holds:
+                stats["skipped_if"] += 1
+                continue
+
         try:
             nodes, attr = resolve(base_root, sel)
         except ValueError as ex:
             problems.append(f"{source}: {ex}")
             continue
+        if not nodes and silent and not strict:
+            stats["skipped_silent"] += 1
+            continue
         if (len(nodes) != 1) if strict else (len(nodes) == 0):
             problems.append(
                 f"{source}: sel matches {len(nodes)} nodes"
-                f" (need {'exactly 1' if strict else 'at least 1'}): {sel}"
+                f" (need {'exactly 1' if strict else 'at least 1'}{', silent or not' if silent else ''}): {sel}"
             )
             continue
 
@@ -194,11 +266,28 @@ def apply_diff(base_root, diff_root, source, strict=True):
             problems.append(f"{source}: unknown pos={pos!r}: {sel}")
             continue
 
+        add_type = op.get("type")
+        if add_type is not None:
+            m = _TYPE_RE.match(add_type)
+            if m is None:
+                problems.append(f"{source}: unsupported type={add_type!r} (only @attribute): {sel}")
+                continue
+            if attr is not None or pos is not None or any(is_element(c) for c in op):
+                problems.append(f"{source}: type={add_type!r} needs an element sel, no pos and text"
+                                f" content only: {sel}")
+                continue
+            add_type = m.group(1)
+
+        stats["applied"] += 1
         for target in nodes:
             new_children = [copy.deepcopy(child) for child in op]
 
             if op.tag == "add":
-                if attr is not None:
+                if add_type is not None:
+                    if target.get(add_type) is not None:
+                        problems.append(f"{source}: adding attribute @{add_type} that already exists: {sel}")
+                    target.set(add_type, (op.text or "").strip())
+                elif attr is not None:
                     target.set(attr, (op.text or "").strip())
                 elif pos is None:
                     for child in new_children:

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ATF probes: P5 (does a bad selector skip only its own op?) and P9 (traffic through the
+     planned filter hook). The ops are deliberately ordered:
+       op 1  good  - P9 logging call, before the real hook anchor (return $spaces)
+       op 2  good  - P5 marker A
+       op 3  BAD   - selector that matches nothing (look for 'atf_probe5_no_such_node' in debuglog)
+       op 4  good  - P5 marker C
+     Markers A and C are placed after "set_value $spaces", so they run before the logging call.
+     Reading the result (written by the logging call and summarised by md ATF_Probes P5_Report):
+       A=1 C=1  -> a failed selector skips only its own op
+       A=1 C=0  -> processing of the file stops at the failed op
+       no rows  -> the whole file was rejected (or op 1 failed) -->
+<diff>
+  <add sel="/aiscript/attention/actions/do_else/return[@value='$spaces']" pos="before">
+    <run_script name="'atf.probe.findsectors'">
+      <param name="spaces" value="$spaces"/>
+      <param name="refsector" value="$refsector"/>
+      <param name="ship" value="$thisship"/>
+      <param name="maxgatedistance" value="$maxgatedistance"/>
+      <param name="p5a" value="@$atfprobe_p5a"/>
+      <param name="p5c" value="@$atfprobe_p5c"/>
+    </run_script>
+  </add>
+  <add sel="/aiscript/attention/actions/do_else/set_value[@name='$spaces']" pos="after">
+    <set_value name="$atfprobe_p5a" exact="1"/>
+  </add>
+  <add sel="/aiscript/attention/actions/do_else/set_value[@name='$atf_probe5_no_such_node']" pos="after">
+    <set_value name="$atfprobe_p5b" exact="1"/>
+  </add>
+  <add sel="/aiscript/attention/actions/do_else/set_value[@name='$spaces']" pos="after">
+    <set_value name="$atfprobe_p5c" exact="1"/>
+  </add>
+</diff>

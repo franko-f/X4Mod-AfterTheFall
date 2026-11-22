@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- After the Fall - Phase 0 PASSIVE probes. Read-only data collection; safe on real saves.
+     Not shipped. save="0": savegames do not depend on this extension. -->
+<content id="atf_probes" name="ATF probes (passive)" author="Franko F" version="100" date="2026-11-21" save="0" enabled="1" sync="false"
+    description="Debug data collection for the After the Fall economy-safety design. Writes CSV files to the game's logs/atf_probes folder (needs -scriptlogfiles).">
+  <dependency version="900"/>
+</content>

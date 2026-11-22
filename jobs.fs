@@ -22,8 +22,8 @@ let getFaction (job: Job) =
     match job.Category with
     | Some category -> category.Faction
     | None ->
-        match job.ShipSelectFaction with
-        | Some faction -> faction
+        match job.ShipSelect with
+        | Some select -> select.Faction
         | None ->
             // According to the debug dump, this never actually happens, but we'll Leave
             // the code here in case it does in a future DLC
@@ -321,5 +321,8 @@ let generate_job_file (filename: string) =
             match processJob job with
             | Some directive -> yield directive
             | _ -> ()
+        // Economy safety: builder loadout quality and the new builder-guard jobs. The guard
+        // jobs are new, not vanilla, so processJob above never sees them.
+        yield! X4.Safety.jobDirectives ()
     ]
     |> writeJobsFile filename

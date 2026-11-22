@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- After the Fall - bastion plan probe. Read-only data collection; safe on real saves.
+     Not shipped. save="0": savegames do not depend on this extension. -->
+<content id="atf_probe_bastionplan" name="ATF probe: bastion modules" author="Franko F" version="100" date="2026-11-21" save="0" enabled="1" sync="false"
+    description="Logs the modules and construction sequence of every defence station to the game's logs/atf_probe_bastionplan folder (needs -scriptlogfiles).">
+  <dependency version="900"/>
+</content>

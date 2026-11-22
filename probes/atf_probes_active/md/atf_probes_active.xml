@@ -1,0 +1,534 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  After the Fall - Phase 0 ACTIVE probes (docs/economy-safety-design.md section 11).
+  THESE CHANGE THE GAME. Use a throwaway save, let the probes run, then quit WITHOUT saving.
+  Every load of a save runs the whole set again.
+
+    P3  2 min   spawn_waiting_job_ship dock= / sector=; is activate_waiting_job_ship needed?   p3_jobship.csv
+    P6  4 min   add_cargo on an NPC build storage: capacity, result=, unrelated wares, full fill p6_addcargo.csv
+    P8  6 min   Escort order + commander on non-commandeered military job ships, then restore  p8_escort.csv
+    P7  8 min   Lua sector-travel blacklist on an NPC freighter: pathing and real flight        p7_blacklist.csv
+                (needs Protected UI Mode OFF; otherwise it reports "no Lua reply" and stops)
+
+  Output: <X4 user folder>/logs/atf_probes/ (needs -scriptlogfiles); summary lines also go to
+  summary.log and to the debug log prefixed "[ATF-PROBE]".
+-->
+<mdscript name="ATF_ProbesActive" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+  <cues>
+
+    <!-- in: $LogText -->
+    <library name="Log">
+      <actions>
+        <debug_to_file name="'summary.log'" directory="$Dir" text="'A%s;%s;%s'.[$Session, player.age, $LogText]"/>
+        <debug_text text="'[ATF-PROBE] ' + $LogText" filter="error" context="false"/>
+      </actions>
+    </library>
+
+    <!-- in: $sq_path (get_jump_path result list). out: $sq_list (sectors, consecutive duplicates removed), $sq_text -->
+    <library name="PathToSectors">
+      <actions>
+        <set_value name="$sq_list" exact="[]"/>
+        <set_value name="$sq_text" exact="''"/>
+        <do_for_each name="$sq_e" in="@$sq_path">
+          <set_value name="$sq_s" exact="if @$sq_e.isclass.sector then $sq_e else @$sq_e.sector"/>
+          <do_if value="$sq_s and (not $sq_list.count or $sq_list.last != $sq_s)">
+            <append_to_list name="$sq_list" exact="$sq_s"/>
+            <set_value name="$sq_text" exact="$sq_text + (if $sq_list.count gt 1 then '>' else '') + $sq_s.macro.id"/>
+          </do_if>
+        </do_for_each>
+      </actions>
+    </library>
+
+    <!-- in: $js_tag, $js_ship. Writes one row describing a job ship's state (P3) -->
+    <library name="P3_Row">
+      <actions>
+        <debug_to_file name="'p3_jobship.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, player.age, $js_tag, $js_ship, @$js_ship.exists, @$js_ship.isoperational, @$js_ship.isjobship, @$js_ship.isrequestedjobship, @$js_ship.jobexpired, @$js_ship.job, @$js_ship.sector.macro.id, @$js_ship.dock, @$js_ship.order.id, @$js_ship.defaultorder.id, @$js_ship.orders.count, @$js_ship.jobmainsector.macro.id, @$js_ship.isdeployedconstructionvessel, @$js_ship.trueowner.id]"/>
+      </actions>
+    </library>
+
+    <!-- in: $es_tag, $es_ship, $es_cv. Writes one row describing an escort subject's state (P8) -->
+    <library name="P8_Row">
+      <actions>
+        <set_value name="$es_follow" exact="0"/>
+        <do_for_each name="$es_sub" in="@$es_ship.subordinates">
+          <do_if value="$es_sub.commander == $es_ship">
+            <set_value name="$es_follow" exact="$es_follow + 1"/>
+          </do_if>
+        </do_for_each>
+        <debug_to_file name="'p8_escort.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, player.age, $es_tag, $es_ship, @$es_ship.exists, @$es_ship.job, @$es_ship.iscommandeerable, @$es_ship.iscommandeered, @$es_ship.commander, @$es_ship.order.id, @$es_ship.defaultorder.id, @$es_ship.orders.count, @$es_ship.subordinates.count, $es_follow, @$es_ship.sector.macro.id, if @$es_ship.exists and @$es_cv.exists then $es_ship.distanceto.{$es_cv} else -1]"/>
+      </actions>
+    </library>
+
+    <library name="SessionStart">
+      <actions>
+        <set_value name="$Session" exact="@$Session + 1"/>
+        <set_value name="$LogText" exact="'ACTIVE probes armed for this session (systime %s). P3 in 2 min, P6 in 4 min, P8 in 6 min, P7 in 8 min.'.[player.systemtime.{'%Y-%m-%d %H:%M:%S'}]"/>
+        <include_actions ref="Log"/>
+        <!-- clear state from an earlier session so the polled cues wait for this session's runs -->
+        <set_value name="$P3_Ships" exact="[]"/>
+        <set_value name="$P6_BS" exact="null"/>
+        <set_value name="$P8_CV" exact="null"/>
+        <set_value name="$P7_Ship" exact="null"/>
+        <reset_cue cue="P3_Run"/>
+        <reset_cue cue="P6_Run"/>
+        <reset_cue cue="P8_Run"/>
+        <reset_cue cue="P7_Run"/>
+      </actions>
+    </library>
+
+    <cue name="Main" version="1">
+      <actions>
+        <set_value name="$Dir" exact="'atf_probes'"/>
+        <set_value name="$Session" exact="0"/>
+      </actions>
+      <cues>
+
+        <cue name="FirstSession">
+          <actions>
+            <include_actions ref="SessionStart"/>
+          </actions>
+        </cue>
+
+        <cue name="ReloadSession" instantiate="true">
+          <conditions>
+            <event_game_loaded/>
+          </conditions>
+          <actions>
+            <include_actions ref="SessionStart"/>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P3: builder failsafe mechanics (design doc 6.2). Three CVs from the builder job:    -->
+        <!--   A dock= only; B dock= + activate_waiting_job_ship; C sector= + safepos + activate. -->
+        <!-- Watch for 2 h whether each gets its job orders, stays a job ship, or expires.        -->
+        <!-- ================================================================================= -->
+        <cue name="P3_Run">
+          <delay exact="2min"/>
+          <actions>
+            <set_value name="$P3_Ships" exact="[]"/>
+            <set_value name="$p3f" exact="null"/>
+            <set_value name="$p3yard" exact="null"/>
+            <do_for_each name="$p3c" in="[faction.argon, faction.antigone, faction.hatikvah, faction.paranid, faction.holyorder, faction.teladi, faction.ministry, faction.split, faction.terran, faction.boron]">
+              <do_if value="not $p3yard">
+                <find_station name="$p3yard" space="player.galaxy" trueowner="$p3c" shipyard="true" checkoperational="true"/>
+                <do_if value="not $p3yard">
+                  <find_station name="$p3yard" space="player.galaxy" trueowner="$p3c" wharf="true" checkoperational="true"/>
+                </do_if>
+                <do_if value="$p3yard">
+                  <set_value name="$p3f" exact="$p3c"/>
+                </do_if>
+              </do_if>
+            </do_for_each>
+            <debug_to_file name="'p3_jobship.csv'" directory="$Dir" text="'#cols;session;time;variant;ship;exists;operational;isjobship;isrequested;jobexpired;job;sector;dock;order;defaultorder;norders;jobmainsector;deployedcv;owner'"/>
+            <do_if value="not $p3yard">
+              <set_value name="$LogText" exact="'P3 ABORT: no NPC shipyard or wharf found'"/>
+              <include_actions ref="Log"/>
+            </do_if>
+            <do_else>
+              <get_suitable_job result="$p3jobs" faction="$p3f" tags="tag.builder" size="class.ship_xl" multiple="true"/>
+              <set_value name="$p3quota" exact="'within quota'"/>
+              <do_if value="not @$p3jobs.count">
+                <get_suitable_job result="$p3jobs" faction="$p3f" tags="tag.builder" size="class.ship_xl" exceedquota="true" multiple="true"/>
+                <set_value name="$p3quota" exact="'only with exceedquota=true'"/>
+              </do_if>
+              <set_value name="$LogText" exact="'P3 faction=%s yard=%s (%s) in %s; builder jobs %s: %s'.[$p3f.id, $p3yard.knownname, $p3yard, $p3yard.sector.knownname, $p3quota, @$p3jobs]"/>
+              <include_actions ref="Log"/>
+              <do_if value="@$p3jobs.count">
+                <do_for_each name="$p3v" in="['A_dock', 'B_dock_activate', 'C_sector_activate']">
+                  <request_job_ship name="$p3s" job="$p3jobs.{1}" requester="$p3yard.sector"/>
+                  <set_value name="$js_tag" exact="$p3v + '_requested'"/>
+                  <set_value name="$js_ship" exact="$p3s"/>
+                  <include_actions ref="P3_Row"/>
+                  <set_value name="$p3ok" exact="null"/>
+                  <do_if value="$p3s">
+                    <do_if value="$p3v == 'C_sector_activate'">
+                      <spawn_waiting_job_ship ship="$p3s" sector="$p3yard.sector" result="$p3ok">
+                        <safepos object="$p3yard" y="4km" allowyaxis="true"/>
+                      </spawn_waiting_job_ship>
+                    </do_if>
+                    <do_else>
+                      <spawn_waiting_job_ship ship="$p3s" dock="$p3yard" result="$p3ok"/>
+                    </do_else>
+                    <do_if value="$p3v != 'A_dock'">
+                      <activate_waiting_job_ship ship="$p3s"/>
+                    </do_if>
+                    <set_value name="$js_tag" exact="$p3v + '_spawned_result=' + $p3ok"/>
+                    <include_actions ref="P3_Row"/>
+                    <append_to_list name="$P3_Ships" exact="[$p3v, $p3s]"/>
+                  </do_if>
+                  <set_value name="$LogText" exact="'P3 %s: request_job_ship -> %s, spawn result=%s, docked at=%s'.[$p3v, $p3s, $p3ok, @$p3s.dock]"/>
+                  <include_actions ref="Log"/>
+                </do_for_each>
+              </do_if>
+            </do_else>
+            <set_value name="$P3_Delays" exact="[5s, 25s, 90s, 8min, 20min, 30min, 60min]"/>
+            <set_value name="$P3_K" exact="1"/>
+          </actions>
+          <cues>
+            <cue name="P3_Sample" checkinterval="1s" comment="polled: MD rejects value-only conditions on unpolled cues">
+              <conditions>
+                <check_value value="@$P3_Ships.count gt 0"/>
+              </conditions>
+              <delay exact="$P3_Delays.{$P3_K}"/>
+              <actions>
+                <do_for_each name="$p3e" in="$P3_Ships">
+                  <set_value name="$js_tag" exact="$p3e.{1} + '_t' + $P3_K"/>
+                  <set_value name="$js_ship" exact="$p3e.{2}"/>
+                  <include_actions ref="P3_Row"/>
+                </do_for_each>
+                <set_value name="$P3_K" exact="$P3_K + 1"/>
+                <do_if value="$P3_K le $P3_Delays.count">
+                  <reset_cue cue="this"/>
+                </do_if>
+                <do_else>
+                  <set_value name="$LogText" exact="'P3 done: see p3_jobship.csv (compare default orders of A vs B vs C)'"/>
+                  <include_actions ref="Log"/>
+                </do_else>
+              </actions>
+            </cue>
+          </cues>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P6: add_cargo on an NPC build storage waiting for resources (design doc 6.1).       -->
+        <!-- ================================================================================= -->
+        <cue name="P6_Run">
+          <delay exact="4min"/>
+          <actions>
+            <find_object name="$p6all" class="class.buildstorage" space="player.galaxy" multiple="true">
+              <match owner="[faction.player, faction.xenon, faction.khaak]" negate="true"/>
+            </find_object>
+            <set_value name="$P6_BS" exact="null"/>
+            <do_for_each name="$p6b" in="$p6all">
+              <do_if value="not $P6_BS and @$p6b.buildprocessor.iswaitingforresources and @$p6b.buildprocessor.neededsequenceresources.list.count gt 1">
+                <set_value name="$P6_BS" exact="$p6b"/>
+              </do_if>
+            </do_for_each>
+            <debug_to_file name="'p6_addcargo.csv'" directory="$Dir" text="'#cols;session;time;step;bs;ware;requested;result;cargo_before;cargo_after;need_before;need_after;free_before;free_after;waitres;waitcv'"/>
+            <do_if value="not $P6_BS">
+              <set_value name="$LogText" exact="'P6 ABORT: no NPC build storage waiting for resources (of %s)'.[$p6all.count]"/>
+              <include_actions ref="Log"/>
+            </do_if>
+            <do_else>
+              <set_value name="$P6_BP" exact="$P6_BS.buildprocessor"/>
+              <set_value name="$LogText" exact="'P6 build storage %s owner=%s sector=%s base=%s wares needed=%s'.[$P6_BS, $P6_BS.trueowner.id, @$P6_BS.sector.knownname, @$P6_BS.base.knownname, $P6_BP.neededsequenceresources.list.count]"/>
+              <include_actions ref="Log"/>
+              <!-- step 1: ten times the need of one ware -->
+              <set_value name="$p6w" exact="$P6_BP.neededsequenceresources.list.{1}"/>
+              <set_value name="$p6n0" exact="$P6_BP.neededsequenceresources.{$p6w}.count"/>
+              <set_value name="$p6c0" exact="$P6_BS.cargo.{$p6w}.count"/>
+              <set_value name="$p6f0" exact="@$P6_BS.cargo.free.all"/>
+              <add_cargo object="$P6_BS" ware="$p6w" exact="$p6n0 * 10" result="$p6r"/>
+              <debug_to_file name="'p6_addcargo.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, player.age, '1_tentimes', $P6_BS, $p6w.id, $p6n0 * 10, $p6r, $p6c0, $P6_BS.cargo.{$p6w}.count, $p6n0, @$P6_BP.neededsequenceresources.{$p6w}.count, $p6f0, @$P6_BS.cargo.free.all, $P6_BP.iswaitingforresources, $P6_BP.iswaitingforconstructionvessel]"/>
+              <!-- step 2: a ware the build does not need -->
+              <set_value name="$p6u" exact="ware.spaceweed"/>
+              <do_if value="not $P6_BP.neededsequenceresources.list.indexof.{$p6u}">
+                <set_value name="$p6c0" exact="$P6_BS.cargo.{$p6u}.count"/>
+                <add_cargo object="$P6_BS" ware="$p6u" exact="100" result="$p6r"/>
+                <debug_to_file name="'p6_addcargo.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, player.age, '2_unneeded', $P6_BS, $p6u.id, 100, $p6r, $p6c0, $P6_BS.cargo.{$p6u}.count, 0, 0, '', @$P6_BS.cargo.free.all, $P6_BP.iswaitingforresources, $P6_BP.iswaitingforconstructionvessel]"/>
+              </do_if>
+              <!-- step 3: fill the remainder of every ware, as the trickle eventually would -->
+              <do_for_each name="$p6w" in="$P6_BP.neededsequenceresources.list">
+                <set_value name="$p6n0" exact="$P6_BP.neededsequenceresources.{$p6w}.count"/>
+                <set_value name="$p6c0" exact="$P6_BS.cargo.{$p6w}.count"/>
+                <set_value name="$p6q" exact="[0, $p6n0 - $p6c0].max"/>
+                <set_value name="$p6r" exact="0"/>
+                <do_if value="$p6q gt 0">
+                  <add_cargo object="$P6_BS" ware="$p6w" exact="$p6q" result="$p6r"/>
+                </do_if>
+                <debug_to_file name="'p6_addcargo.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, player.age, '3_fill', $P6_BS, $p6w.id, $p6q, $p6r, $p6c0, $P6_BS.cargo.{$p6w}.count, $p6n0, @$P6_BP.neededsequenceresources.{$p6w}.count, '', @$P6_BS.cargo.free.all, $P6_BP.iswaitingforresources, $P6_BP.iswaitingforconstructionvessel]"/>
+              </do_for_each>
+              <set_value name="$P6_K" exact="0"/>
+            </do_else>
+          </actions>
+          <cues>
+            <!-- after the fill: does the build stop waiting for resources, request a CV, start? -->
+            <cue name="P6_Watch" checkinterval="1s" comment="polled: MD rejects value-only conditions on unpolled cues">
+              <conditions>
+                <check_value value="@$P6_BS"/>
+              </conditions>
+              <delay exact="if $P6_K == 0 then 10s else 5min"/>
+              <actions>
+                <set_value name="$P6_K" exact="$P6_K + 1"/>
+                <set_value name="$p6bp" exact="@$P6_BS.buildprocessor"/>
+                <set_value name="$LogText" exact="'P6 watch %s: bs exists=%s waitres=%s waitcv=%s cv=%s cvdeployed=%s building=%s'.[$P6_K, @$P6_BS.exists, @$p6bp.iswaitingforresources, @$p6bp.iswaitingforconstructionvessel, @$p6bp.buildmodule.constructionvessel, @$p6bp.buildmodule.constructionvesseldeployed, @$p6bp.isbuilding]"/>
+                <include_actions ref="Log"/>
+                <do_if value="$P6_K lt 8 and @$P6_BS.exists">
+                  <reset_cue cue="this"/>
+                </do_if>
+              </actions>
+            </cue>
+          </cues>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P8: can MD give a non-commandeered military job ship an Escort order and a          -->
+        <!-- commander, does the job engine interfere, and does activate_job_ship_orders restore  -->
+        <!-- its job orders? Subjects: one commandeerable="false" ship if any exists, and one    -->
+        <!-- ordinary (commandeerable, not commandeered) ship. Target: a CV of the same faction. -->
+        <!-- ================================================================================= -->
+        <cue name="P8_Run">
+          <delay exact="6min"/>
+          <actions>
+            <debug_to_file name="'p8_escort.csv'" directory="$Dir" text="'#cols;session;time;step;ship;exists;job;commandeerable;commandeered;commander;order;defaultorder;norders;subordinates;subsfollowing;sector;distance_to_cv'"/>
+            <find_ship name="$p8cvs" space="player.galaxy" primarypurpose="purpose.build" hasjob="true" multiple="true">
+              <match owner="[faction.player, faction.xenon, faction.khaak]" negate="true"/>
+            </find_ship>
+            <set_value name="$P8_CV" exact="null"/>
+            <set_value name="$P8_Subjects" exact="[]"/>
+            <do_for_each name="$p8cv" in="$p8cvs">
+              <do_if value="not $P8_Subjects.count">
+                <find_ship name="$p8fixed" space="player.galaxy" trueowner="$p8cv.trueowner" primarypurpose="purpose.fight" hasjob="true" commandeerable="false" multiple="true">
+                  <match class="[class.ship_l, class.ship_xl, class.ship_m]"/>
+                </find_ship>
+                <find_ship name="$p8free" space="player.galaxy" trueowner="$p8cv.trueowner" primarypurpose="purpose.fight" hasjob="true" commandeerable="true" multiple="true">
+                  <match class="[class.ship_l, class.ship_xl]"/>
+                </find_ship>
+                <set_value name="$p8a" exact="null"/>
+                <do_for_each name="$p8x" in="$p8fixed">
+                  <do_if value="not $p8a and not $p8x.iscommandeered and not $p8x.commander">
+                    <set_value name="$p8a" exact="$p8x"/>
+                  </do_if>
+                </do_for_each>
+                <set_value name="$p8b" exact="null"/>
+                <do_for_each name="$p8x" in="$p8free">
+                  <do_if value="not $p8b and not $p8x.iscommandeered and not $p8x.commander and $p8x.subordinates.count gt 0">
+                    <set_value name="$p8b" exact="$p8x"/>
+                  </do_if>
+                </do_for_each>
+                <do_for_each name="$p8x" in="$p8free">
+                  <do_if value="not $p8b and not $p8x.iscommandeered and not $p8x.commander">
+                    <set_value name="$p8b" exact="$p8x"/>
+                  </do_if>
+                </do_for_each>
+                <do_if value="$p8a">
+                  <append_to_list name="$P8_Subjects" exact="['fixed', $p8a]"/>
+                </do_if>
+                <do_if value="$p8b">
+                  <append_to_list name="$P8_Subjects" exact="['free', $p8b]"/>
+                </do_if>
+                <do_if value="$P8_Subjects.count">
+                  <set_value name="$P8_CV" exact="$p8cv"/>
+                  <set_value name="$LogText" exact="'P8 CV=%s (%s) owner=%s; commandeerable=false fight job ships of that owner=%s; subjects=%s'.[$p8cv, $p8cv.idcode, $p8cv.trueowner.id, $p8fixed.count, $P8_Subjects]"/>
+                  <include_actions ref="Log"/>
+                </do_if>
+              </do_if>
+            </do_for_each>
+            <do_if value="not $P8_CV">
+              <set_value name="$LogText" exact="'P8 ABORT: no NPC CV with an uncommanded military job ship of the same faction (CVs found=%s)'.[$p8cvs.count]"/>
+              <include_actions ref="Log"/>
+            </do_if>
+            <do_else>
+              <do_for_each name="$p8e" in="$P8_Subjects">
+                <set_value name="$es_tag" exact="$p8e.{1} + '_before'"/>
+                <set_value name="$es_ship" exact="$p8e.{2}"/>
+                <set_value name="$es_cv" exact="$P8_CV"/>
+                <include_actions ref="P8_Row"/>
+                <set_object_commander object="$p8e.{2}" commander="$P8_CV" assignment="assignment.defence"/>
+                <create_order id="'Escort'" object="$p8e.{2}" default="true">
+                  <param name="target" value="$P8_CV"/>
+                </create_order>
+                <set_value name="$es_tag" exact="$p8e.{1} + '_assigned'"/>
+                <include_actions ref="P8_Row"/>
+              </do_for_each>
+              <set_value name="$P8_K" exact="0"/>
+            </do_else>
+          </actions>
+          <cues>
+            <cue name="P8_Escorting" checkinterval="1s" comment="polled: MD rejects value-only conditions on unpolled cues">
+              <conditions>
+                <check_value value="@$P8_CV"/>
+              </conditions>
+              <delay exact="2min"/>
+              <actions>
+                <set_value name="$P8_K" exact="$P8_K + 1"/>
+                <do_for_each name="$p8e" in="$P8_Subjects">
+                  <set_value name="$es_tag" exact="$p8e.{1} + '_escort_t' + $P8_K"/>
+                  <set_value name="$es_ship" exact="$p8e.{2}"/>
+                  <set_value name="$es_cv" exact="$P8_CV"/>
+                  <include_actions ref="P8_Row"/>
+                </do_for_each>
+                <do_if value="$P8_K lt 15">
+                  <reset_cue cue="this"/>
+                </do_if>
+                <do_else>
+                  <!-- release, as B2 would -->
+                  <do_for_each name="$p8e" in="$P8_Subjects">
+                    <do_if value="@$p8e.{2}.exists">
+                      <remove_object_commander object="$p8e.{2}"/>
+                      <activate_job_ship_orders ship="$p8e.{2}"/>
+                      <set_value name="$es_tag" exact="$p8e.{1} + '_released'"/>
+                      <set_value name="$es_ship" exact="$p8e.{2}"/>
+                      <include_actions ref="P8_Row"/>
+                    </do_if>
+                  </do_for_each>
+                  <set_value name="$P8_R" exact="0"/>
+                  <signal_cue cue="P8_AfterRelease"/>
+                </do_else>
+              </actions>
+            </cue>
+            <cue name="P8_AfterRelease">
+              <conditions>
+                <event_cue_signalled/>
+              </conditions>
+              <cues>
+                <cue name="P8_AfterReleaseSample">
+                  <delay exact="if $P8_R == 0 then 10s else if $P8_R == 1 then 2min else 10min"/>
+                  <actions>
+                    <set_value name="$P8_R" exact="$P8_R + 1"/>
+                    <do_for_each name="$p8e" in="$P8_Subjects">
+                      <set_value name="$es_tag" exact="$p8e.{1} + '_after_release_t' + $P8_R"/>
+                      <set_value name="$es_ship" exact="$p8e.{2}"/>
+                      <set_value name="$es_cv" exact="$P8_CV"/>
+                      <include_actions ref="P8_Row"/>
+                    </do_for_each>
+                    <do_if value="$P8_R lt 3">
+                      <reset_cue cue="this"/>
+                    </do_if>
+                    <do_else>
+                      <set_value name="$LogText" exact="'P8 done: compare *_before with *_after_release_t3 default orders in p8_escort.csv'"/>
+                      <include_actions ref="Log"/>
+                    </do_else>
+                  </actions>
+                </cue>
+              </cues>
+            </cue>
+          </cues>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P7: Lua sector-travel blacklist on an NPC ship (design doc 5.5).                     -->
+        <!-- Route: Silent Witness I (A) -> Profit Center Alpha (X, blacklisted) -> Bright Promise (D). -->
+        <!-- Shortest path is 2 jumps via X; the detour via Eighteen Billion and Memory of Profit -->
+        <!-- IX is 3 jumps. An L freighter is used so local highways do not complicate it.         -->
+        <!-- ================================================================================= -->
+        <cue name="P7_Run">
+          <delay exact="8min"/>
+          <actions>
+            <debug_to_file name="'p7_blacklist.csv'" directory="$Dir" text="'#cols;session;time;step;detail'"/>
+            <find_sector name="$P7_A" macro="macro.cluster_08_sector001_macro" space="player.galaxy"/>
+            <find_sector name="$P7_X" macro="macro.cluster_34_sector001_macro" space="player.galaxy"/>
+            <find_sector name="$P7_D" macro="macro.cluster_09_sector001_macro" space="player.galaxy"/>
+            <set_value name="$P7_Ship" exact="null"/>
+            <get_jump_path component="$sq_path" multiple="true" uselocalhighways="false">
+              <start object="$P7_A"/>
+              <end object="$P7_D"/>
+            </get_jump_path>
+            <include_actions ref="PathToSectors"/>
+            <set_value name="$P7_Before" exact="$sq_text"/>
+            <debug_to_file name="'p7_blacklist.csv'" directory="$Dir" text="'%s;%s;%s;%s'.[$Session, player.age, 'path_no_blacklist', $sq_text]"/>
+            <do_if value="not $sq_list.indexof.{$P7_X}">
+              <set_value name="$LogText" exact="'P7 ABORT: shortest path A to D does not cross X in this universe: %s'.[$sq_text]"/>
+              <include_actions ref="Log"/>
+            </do_if>
+            <do_else>
+              <create_ship name="$P7_Ship" macro="macro.ship_arg_l_trans_container_01_a_macro" sector="$P7_A">
+                <owner exact="faction.argon" overridenpc="true"/>
+                <loadout>
+                  <level exact="1.0"/>
+                </loadout>
+                <pilot>
+                  <select faction="faction.argon" tags="tag.aipilot"/>
+                </pilot>
+                <position x="0m" y="0m" z="0m"/>
+                <safepos/>
+              </create_ship>
+              <set_value name="$LogText" exact="'P7 test ship %s in %s; asking Lua to blacklist %s'.[$P7_Ship, @$P7_Ship.sector.knownname, $P7_X.knownname]"/>
+              <include_actions ref="Log"/>
+              <raise_lua_event name="'ATFProbe7.SetMacro'" param="$P7_X.macro.id"/>
+              <raise_lua_event name="'ATFProbe7.Assign'" param="$P7_Ship"/>
+            </do_else>
+          </actions>
+          <cues>
+            <cue name="P7_NoLua" checkinterval="1s" comment="polled: MD rejects value-only conditions on unpolled cues">
+              <conditions>
+                <check_value value="@$P7_Ship"/>
+              </conditions>
+              <delay exact="60s"/>
+              <actions>
+                <set_value name="$LogText" exact="'P7 ABORT: no reply from the Lua part within 60 s. Protected UI Mode is probably ON (Settings, Extensions), or ui.xml did not load.'"/>
+                <include_actions ref="Log"/>
+                <destroy_object object="$P7_Ship" explosion="false"/>
+                <cancel_cue cue="parent"/>
+              </actions>
+            </cue>
+            <cue name="P7_Assigned">
+              <conditions>
+                <event_ui_triggered screen="'ATFProbe7'" control="'assigned'"/>
+              </conditions>
+              <actions>
+                <cancel_cue cue="P7_NoLua"/>
+                <debug_to_file name="'p7_blacklist.csv'" directory="$Dir" text="'%s;%s;%s;%s'.[$Session, player.age, 'lua_assigned_blacklist_id', event.param3]"/>
+                <get_jump_path component="$sq_path" multiple="true" uselocalhighways="false" useblacklist="blacklistgroup.civilian" refobject="$P7_Ship">
+                  <start object="$P7_A"/>
+                  <end object="$P7_D"/>
+                </get_jump_path>
+                <include_actions ref="PathToSectors"/>
+                <set_value name="$P7_After" exact="$sq_text"/>
+                <debug_to_file name="'p7_blacklist.csv'" directory="$Dir" text="'%s;%s;%s;%s'.[$Session, player.age, 'path_with_ship_blacklist', $sq_text]"/>
+                <debug_to_file name="'p7_blacklist.csv'" directory="$Dir" text="'%s;%s;%s;%s'.[$Session, player.age, 'gatedistance_plain_vs_blacklist', '%s vs %s'.[$P7_A.gatedistance.{$P7_D}, @$P7_A.gatedistance.{$P7_D}.{blacklistgroup.civilian}.{$P7_Ship}]]"/>
+                <set_value name="$LogText" exact="'P7 path without blacklist: %s | with ship blacklist: %s | avoids X: %s. Now flying the ship A to D.'.[$P7_Before, $P7_After, not $sq_list.indexof.{$P7_X}]"/>
+                <include_actions ref="Log"/>
+                <set_value name="$P7_Flown" exact="$P7_Ship.sector.macro.id"/>
+                <set_value name="$P7_EnteredX" exact="false"/>
+                <create_order id="'MoveWait'" object="$P7_Ship" default="true">
+                  <param name="destination" value="[$P7_D, position.[0, 0, 0]]"/>
+                </create_order>
+              </actions>
+              <cues>
+                <cue name="P7_SectorChange" instantiate="true">
+                  <conditions>
+                    <event_object_changed_sector object="$P7_Ship"/>
+                  </conditions>
+                  <actions>
+                    <set_value name="$P7_Flown" exact="$P7_Flown + '>' + @event.param.macro.id"/>
+                    <do_if value="event.param == $P7_X">
+                      <set_value name="$P7_EnteredX" exact="true"/>
+                    </do_if>
+                    <debug_to_file name="'p7_blacklist.csv'" directory="$Dir" text="'%s;%s;%s;%s'.[$Session, player.age, 'flight_entered', @event.param.macro.id]"/>
+                    <do_if value="event.param == $P7_D">
+                      <signal_cue cue="P7_Finish"/>
+                    </do_if>
+                  </actions>
+                </cue>
+                <cue name="P7_Lost">
+                  <conditions>
+                    <event_object_destroyed object="$P7_Ship"/>
+                  </conditions>
+                  <actions>
+                    <set_value name="$P7_Flown" exact="$P7_Flown + '>DESTROYED'"/>
+                    <signal_cue cue="P7_Finish"/>
+                  </actions>
+                </cue>
+                <cue name="P7_FlightTimeout">
+                  <delay exact="2h"/>
+                  <actions>
+                    <set_value name="$P7_Flown" exact="$P7_Flown + '>TIMEOUT'"/>
+                    <signal_cue cue="P7_Finish"/>
+                  </actions>
+                </cue>
+                <cue name="P7_Finish">
+                  <conditions>
+                    <event_cue_signalled/>
+                  </conditions>
+                  <actions>
+                    <set_value name="$LogText" exact="'P7 RESULT: flown route %s | entered blacklisted X: %s | planned path with blacklist: %s'.[$P7_Flown, $P7_EnteredX, $P7_After]"/>
+                    <include_actions ref="Log"/>
+                    <debug_to_file name="'p7_blacklist.csv'" directory="$Dir" text="'%s;%s;%s;%s'.[$Session, player.age, 'result_flown_route', $P7_Flown]"/>
+                    <raise_lua_event name="'ATFProbe7.Cleanup'" param="$P7_Ship"/>
+                    <do_if value="@$P7_Ship.exists">
+                      <destroy_object object="$P7_Ship" explosion="false"/>
+                    </do_if>
+                    <cancel_cue cue="P7_Run"/>
+                  </actions>
+                </cue>
+              </cues>
+            </cue>
+          </cues>
+        </cue>
+
+      </cues>
+    </cue>
+  </cues>
+</mdscript>

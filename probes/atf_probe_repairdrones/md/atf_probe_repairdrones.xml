@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  After the Fall - repair drone probe (read-only).
+
+  Question: do bastion stations have repair drones, how many, and do they keep them?
+  Vanilla station repair (aiscripts/engineer.ai.xml) is about 10x slower per mk1 drone when no
+  repair drones are flying, so the count decides how fast a bastion can repair at all.
+
+  Every snapshot logs one row per NPC station (all owners except the player), so bastions can be
+  compared with vanilla defence stations and ordinary stations. Bastions are recognised offline by
+  their god entry id ('<gate connection>_bastion_<n>'); see probes/analyse_repairdrones.py.
+
+  Snapshots: 30 s after each load, then 10 min later, then every 30 min.
+
+  Output: <X4 user folder>/logs/atf_probe_repairdrones/repairdrones.csv and summary.log.
+  The game only writes these files when started with -scriptlogfiles.
+  CSV: ';'-separated; a '#cols;' line names the columns for the rows after it.
+-->
+<mdscript name="ATF_ProbeRepairDrones" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+  <cues>
+
+    <!-- in: $LogText -->
+    <library name="Log">
+      <actions>
+        <debug_to_file name="'summary.log'" directory="$Dir" text="'%s;%s;%s'.[$Session, player.age, $LogText]"/>
+        <debug_text text="'[ATF-PROBE-RD] ' + $LogText" filter="error" context="false"/>
+      </actions>
+    </library>
+
+    <library name="SessionStart">
+      <actions>
+        <set_value name="$Session" exact="@$Session + 1"/>
+        <set_value name="$Quick" exact="true"/>
+        <set_value name="$LogText" exact="'session start; systime=%s'.[player.systemtime.{'%Y-%m-%d %H:%M:%S'}]"/>
+        <include_actions ref="Log"/>
+        <debug_to_file name="'repairdrones.csv'" directory="$Dir" text="'#cols;session;snap;time;station;idcode;owner;godentry;planneddefence;operational;sector;sectorowner;loadoutlevel;unitsmax;units;unitsfree;repair;repairmk1;repairmk2;repairavail;repairflying;defence;transport;build;lastattack;manager;managerskill;stationskill;nmodules;nwrecked;seqentries;plannedentries'"/>
+        <set_value name="$Busy" exact="false"/>
+        <reset_cue cue="Snapshot"/>
+      </actions>
+    </library>
+
+    <!-- Main: runs once per save (on first load with the extension) and owns all state -->
+    <cue name="Main" version="1">
+      <actions>
+        <set_value name="$Dir" exact="'atf_probe_repairdrones'"/>
+        <set_value name="$Session" exact="0"/>
+        <set_value name="$Snap" exact="0"/>
+        <set_value name="$Quick" exact="true"/>
+      </actions>
+      <cues>
+
+        <cue name="FirstSession">
+          <actions>
+            <include_actions ref="SessionStart"/>
+          </actions>
+        </cue>
+
+        <cue name="ReloadSession" instantiate="true">
+          <conditions>
+            <event_game_loaded/>
+          </conditions>
+          <actions>
+            <include_actions ref="SessionStart"/>
+          </actions>
+        </cue>
+
+        <cue name="Snapshot">
+          <delay exact="if @$Busy then 1ms else if $Quick then 30s else if $SessionSnaps == 1 then 10min else 30min"/>
+          <actions>
+            <!-- first activation of a run: set up; later activations continue the chunked loop -->
+            <do_if value="not @$Busy">
+              <set_value name="$SessionSnaps" exact="if $Quick then 1 else $SessionSnaps + 1"/>
+              <set_value name="$Quick" exact="false"/>
+              <set_value name="$Snap" exact="$Snap + 1"/>
+              <find_station name="$List" space="player.galaxy" multiple="true">
+                <match owner="faction.player" negate="true"/>
+              </find_station>
+              <set_value name="$I" exact="1"/>
+              <set_value name="$NAll" exact="0"/>
+              <set_value name="$NDef" exact="0"/>
+              <set_value name="$NDefZero" exact="0"/>
+              <set_value name="$RepDef" exact="0"/>
+              <set_value name="$NOtherZero" exact="0"/>
+              <set_value name="$RepOther" exact="0"/>
+              <set_value name="$Busy" exact="true"/>
+            </do_if>
+            <do_all exact="[50, $List.count - $I + 1].min">
+              <set_value name="$s" exact="$List.{$I}"/>
+              <set_value name="$I" exact="$I + 1"/>
+              <do_if value="$s.exists">
+                <!-- repair drones currently out of the station, flying repairs -->
+                <set_value name="$fly" exact="0"/>
+                <remove_value name="$mt"/>
+                <find_active_repair_mass_traffic object="$s" result="$mt"/>
+                <do_if value="@$mt">
+                  <get_units_in_mass_traffic masstraffic="$mt" category="unitcategory.repair" amounts="$amts"/>
+                  <do_for_each name="$a" in="$amts">
+                    <set_value name="$fly" exact="$fly + @$a"/>
+                  </do_for_each>
+                </do_if>
+
+                <set_value name="$rep" exact="$s.units.{unitcategory.repair}.count"/>
+                <set_value name="$def" exact="$s.isplanneddefencestation"/>
+                <set_value name="$NAll" exact="$NAll + 1"/>
+                <do_if value="$def">
+                  <set_value name="$NDef" exact="$NDef + 1"/>
+                  <set_value name="$RepDef" exact="$RepDef + $rep"/>
+                  <do_if value="$rep == 0">
+                    <set_value name="$NDefZero" exact="$NDefZero + 1"/>
+                  </do_if>
+                </do_if>
+                <do_else>
+                  <set_value name="$RepOther" exact="$RepOther + $rep"/>
+                  <do_if value="$rep == 0">
+                    <set_value name="$NOtherZero" exact="$NOtherZero + 1"/>
+                  </do_if>
+                </do_else>
+
+                <debug_to_file name="'repairdrones.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $Snap, player.age, $s, @$s.idcode, $s.trueowner.id, @$s.godentry, $def, $s.isoperational, @$s.sector.macro.id, @$s.sector.owner.id, @$s.moduleloadoutlevel, $s.units.maxcount, $s.units.count, $s.units.free, $rep, $s.units.{unitcategory.repair}.mk.{1}.count, $s.units.{unitcategory.repair}.mk.{2}.count, $s.availableunits.{unitcategory.repair}.count, $fly, $s.units.{unitcategory.defence}.count, $s.units.{unitcategory.transport}.count, $s.units.{unitcategory.build}.count, @$s.lastattacktime, @$s.tradenpc.exists, @$s.tradenpc.combinedskill, @$s.combinedskill, @$s.modules.all.count, @$s.modules.wreck.count, @$s.constructionsequence.count, @$s.plannedconstruction.sequence.count]"/>
+              </do_if>
+            </do_all>
+            <do_if value="not ($I le $List.count)">
+              <set_value name="$LogText" exact="'snapshot %s: %s NPC stations; planned defence stations %s (%s with no repair drones, %s repair drones in total); other stations %s with no repair drones, %s repair drones in total'.[$Snap, $NAll, $NDef, $NDefZero, $RepDef, $NOtherZero, $RepOther]"/>
+              <include_actions ref="Log"/>
+              <set_value name="$Busy" exact="false"/>
+            </do_if>
+            <reset_cue cue="this"/>
+          </actions>
+        </cue>
+
+      </cues>
+    </cue>
+
+  </cues>
+</mdscript>

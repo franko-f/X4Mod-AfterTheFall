@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ATF probes P5/P9: called from the patched lib.find.sectors.inrange just before it returns its
+     sector list. Counts calls and writes one CSV row per call (capped per session by md ATF_Probes)
+     describing what a trader/miner is being offered. Contains no wait, like the real filter. -->
+<aiscript name="atf.probe.findsectors" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="aiscripts.xsd">
+  <params>
+    <param name="spaces"/>
+    <param name="refsector"/>
+    <param name="ship"/>
+    <param name="maxgatedistance"/>
+    <param name="p5a"/>
+    <param name="p5c"/>
+  </params>
+  <attention min="unknown">
+    <actions>
+      <do_if value="@global.$ATFP.$enabled">
+        <set_value name="global.$ATFP.$hook_calls" exact="@global.$ATFP.$hook_calls + 1"/>
+        <set_value name="global.$ATFP.$p5a" exact="$p5a"/>
+        <set_value name="global.$ATFP.$p5c" exact="$p5c"/>
+        <do_if value="$ship.isplayerowned">
+          <set_value name="global.$ATFP.$hook_player" exact="@global.$ATFP.$hook_player + 1"/>
+        </do_if>
+        <do_elseif value="@global.$ATFP.$hook_rows lt @global.$ATFP.$hook_rowcap">
+          <set_value name="global.$ATFP.$hook_rows" exact="@global.$ATFP.$hook_rows + 1"/>
+          <set_value name="$xen" exact="0"/>
+          <set_value name="$enemy" exact="0"/>
+          <set_value name="$contested" exact="0"/>
+          <set_value name="$nonsector" exact="0"/>
+          <do_for_each name="$sp" in="$spaces">
+            <do_if value="not $sp.isclass.sector">
+              <set_value name="$nonsector" exact="$nonsector + 1"/>
+            </do_if>
+            <do_if value="$sp.owner == faction.xenon or $sp.owner == faction.khaak">
+              <set_value name="$xen" exact="$xen + 1"/>
+            </do_if>
+            <do_elseif value="$sp.owner and $sp.owner.hasrelation.enemy.{$ship.trueowner}">
+              <set_value name="$enemy" exact="$enemy + 1"/>
+            </do_elseif>
+            <do_if value="@$sp.iscontested">
+              <set_value name="$contested" exact="$contested + 1"/>
+            </do_if>
+          </do_for_each>
+          <!-- time;ship;idcode;owner;purpose;class;job;seedmod97;refsector;maxgd;nspaces;nxenon;nenemy;ncontested;nnonsector;p5a;p5c;order;iscommandeered;commanderclass -->
+          <debug_to_file name="'p9_findsectors.csv'" directory="'atf_probes'" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[player.age, $ship, $ship.idcode, $ship.trueowner.id, @$ship.primarypurpose, $ship.class, @$ship.job, abs($ship.seed) % 97, @$refsector.macro.id, $maxgatedistance, $spaces.count, $xen, $enemy, $contested, $nonsector, $p5a, $p5c, @$ship.order.id, $ship.iscommandeered, @$ship.commander.class]"/>
+        </do_elseif>
+      </do_if>
+    </actions>
+  </attention>
+</aiscript>

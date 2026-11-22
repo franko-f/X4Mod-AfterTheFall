@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- After the Fall - Phase 0 ACTIVE probes. CHANGES THE GAME: spawns construction vessels and a test
+     freighter, adds wares to an NPC build storage, re-orders an NPC military ship, assigns a Lua
+     blacklist. Use ONLY on a throwaway save; quit without saving. Not shipped. -->
+<content id="atf_probes_active" name="ATF probes (ACTIVE - throwaway saves only)" author="Franko F" version="100" date="2026-11-21" save="0" enabled="1" sync="false"
+    description="Experiments for the After the Fall economy-safety design. Modifies the game state. Throwaway saves only.">
+  <dependency version="900"/>
+  <dependency id="atf_probes" optional="true"/>
+</content>

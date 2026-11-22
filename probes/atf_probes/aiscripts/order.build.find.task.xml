@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ATF probes: B1 anchor check. Same selector as the planned B1 hook (design doc 6.3), but it only
+     counts how often a CV passes every vanilla check and would accept a build request, and records
+     the last request so md ATF_Probes can confirm event.param2.sector is usable. No gameplay effect. -->
+<diff>
+  <add sel="//interrupts/handler[@comment='Requested for build']/conditions/set_value[@name='event.param2.container.tradenpc.$construction_vessel_response'][@exact='true']" pos="before">
+    <set_value name="global.$ATFP_B1Hits" exact="@global.$ATFP_B1Hits + 1"/>
+    <set_value name="global.$ATFP_B1Last" exact="[player.age, this.ship, event.param2, @event.param2.sector, @event.param2.trueowner, this.ship.trueowner]"/>
+  </add>
+</diff>

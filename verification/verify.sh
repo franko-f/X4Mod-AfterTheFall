@@ -8,6 +8,9 @@
 #   --world             compare the PATCHED game documents instead of the diffs
 #                       (allows representation changes, e.g. replace vs remove+add)
 #   --baseline <ref>    git ref to build the baseline from (default: HEAD)
+#   --baseline-dir <d>  use an existing generated mod directory as the baseline
+#                       instead (e.g. a snapshot of the uncommitted output taken
+#                       before a change: cp -R mod/after_the_fall <d>)
 #   --skip-sim          skip the patch simulation / schema / summary layers
 #   --with-tests        also run the F# logic test battery (dotnet test)
 #   --update-golden     rewrite verification/world_summary.golden from this run
@@ -23,6 +26,7 @@ cd "$PROJ"
 
 TIER="canonical"
 REF="HEAD"
+BASELINE_DIR=""
 SIM=1
 TESTS=0
 UPDATE_GOLDEN=0
@@ -32,6 +36,7 @@ while [ $# -gt 0 ]; do
         --canonical) TIER="canonical" ;;
         --world) TIER="world" ;;
         --baseline) REF="$2"; shift ;;
+        --baseline-dir) BASELINE_DIR="$2"; shift ;;
         --skip-sim) SIM=0 ;;
         --with-tests) TESTS=1 ;;
         --update-golden) UPDATE_GOLDEN=1 ;;
@@ -51,8 +56,13 @@ dotnet run > "$SCRIPT_DIR/last_run.log" 2>&1 || {
     exit 1
 }
 
-SHA=$(git rev-parse "$REF")
-CACHE="$SCRIPT_DIR/cache/$SHA/after_the_fall"
+if [ -n "$BASELINE_DIR" ]; then
+    CACHE=$(cd "$BASELINE_DIR" && pwd)
+    REF="dir $CACHE"
+else
+    SHA=$(git rev-parse "$REF")
+    CACHE="$SCRIPT_DIR/cache/$SHA/after_the_fall"
+fi
 if [ ! -d "$CACHE" ]; then
     echo "== generating baseline from $REF ($SHA) =="
     WT=$(mktemp -d /tmp/x4verify.XXXXXX)

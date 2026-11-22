@@ -1,0 +1,653 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  After the Fall - Phase 0 PASSIVE probes (docs/economy-safety-design.md section 11).
+  Read-only: observes the game and writes CSV files. It changes no orders, ships, wares or relations.
+
+  Output: <X4 user folder>/logs/atf_probes/*.csv and summary.log. The game only writes these files
+  when started with -scriptlogfiles. Summary lines are also sent to the normal debug log
+  (start with -debug scripts -logfile debuglog.txt) prefixed "[ATF-PROBE]".
+
+  CSV: ';'-separated. Each file starts a block with a '#cols;' header line every time a probe runs.
+  Analyse with probes/analyse.py.
+
+  Probes here:
+    P1  seed hash distribution and cohort stability            p1_seeds.csv        (60 s after load, then every 2 h)
+    P2  gate/highway chain (gate.exithighway...)               p2_gates.csv        (90 s after load)
+        get_jump_path element layout                           p2_paths.csv, p2_pathelems.csv (120 s after load)
+        do job ships actually ride the ring highways?          p2_passages.csv     (continuous)
+    P4  negated owner filters in find_*                        summary.log         (150 s after load)
+    P5  bad selector skips only its own op (with P9 hook)      summary.log         (every 10 min)
+    P9  lib.find.sectors.inrange traffic (via the hook)        p9_findsectors.csv  (continuous, capped)
+    B1  CV build-request anchor and event.param2.sector        summary.log         (every 10 min)
+    P10 NPC build storages: needs, cargo, waiting states       p10_buildstorages.csv, p10_wares.csv (every 10 min)
+    P11 economy-ship losses and per-faction census             p11_losses.csv, p11_census.csv (continuous / hourly)
+    P12 per-sector threat snapshot for tuning the danger rule  p12_threat.csv      (every 30 min)
+-->
+<mdscript name="ATF_Probes" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+  <cues>
+
+    <!-- ===================================================================================== -->
+    <!-- Shared helpers (include_actions run in the caller's namespace = Main for every cue here) -->
+    <!-- ===================================================================================== -->
+
+    <!-- in: $LogText -->
+    <library name="Log">
+      <actions>
+        <debug_to_file name="'summary.log'" directory="$Dir" text="'%s;%s;%s'.[$Session, player.age, $LogText]"/>
+        <debug_text text="'[ATF-PROBE] ' + $LogText" filter="error" context="false"/>
+      </actions>
+    </library>
+
+    <!-- in: $rt_a, $rt_b, $rt_c (sectors). out: $rt_result = true if B is a ring sector and A, C are its two ring neighbours -->
+    <library name="IsRingTriple">
+      <actions>
+        <set_value name="$rt_result" exact="false"/>
+        <set_value name="$rt_i" exact="@$RingPos.{$rt_b}"/>
+        <do_if value="$rt_i and $Ring.count == 12">
+          <set_value name="$rt_prev" exact="$Ring.{if $rt_i == 1 then 12 else $rt_i - 1}"/>
+          <set_value name="$rt_next" exact="$Ring.{if $rt_i == 12 then 1 else $rt_i + 1}"/>
+          <set_value name="$rt_result" exact="($rt_a == $rt_prev and $rt_c == $rt_next) or ($rt_a == $rt_next and $rt_c == $rt_prev)"/>
+        </do_if>
+      </actions>
+    </library>
+
+    <!-- in: $zc_zone. out: $zc_code: H local highway, S superhighway, T temp zone, N normal zone, G other (gate zone), X none -->
+    <library name="ZoneCode">
+      <actions>
+        <set_value name="$zc_code" exact="'X'"/>
+        <do_if value="$zc_zone">
+          <set_value name="$zc_code" exact="if @$zc_zone.islocalhighway then 'H' else if @$zc_zone.issuperhighway then 'S' else if @$zc_zone.istempzone then 'T' else if @$zc_zone.isnormalzone then 'N' else 'G'"/>
+        </do_if>
+      </actions>
+    </library>
+
+    <library name="SessionStart">
+      <actions>
+        <set_value name="$Session" exact="@$Session + 1"/>
+        <set_value name="global.$ATFP.$enabled" exact="true"/>
+        <set_value name="global.$ATFP.$hook_rows" exact="0"/>
+        <set_value name="$P1_Quick" exact="true"/>
+        <set_value name="$LogText" exact="'session start; systime=%s; ring sectors resolved=%s/12; gameversion=%s'.[player.systemtime.{'%Y-%m-%d %H:%M:%S'}, $Ring.count, @event.param]"/>
+        <include_actions ref="Log"/>
+        <!-- the P9 rows are written by aiscripts/atf.probe.findsectors.xml, which cannot know when a session starts -->
+        <debug_to_file name="'p9_findsectors.csv'" directory="$Dir" text="'#cols;time;ship;idcode;owner;purpose;class;job;mod97;refsector;maxgd;nspaces;nxenon;nenemy;ncontested;nnonsector;p5a;p5c;order;iscommandeered;commanderclass'"/>
+        <!-- restart these runs from scratch on every load -->
+        <set_value name="$P1_Busy" exact="false"/>
+        <set_value name="$P2P_Busy" exact="false"/>
+        <reset_cue cue="P1_Seeds"/>
+        <reset_cue cue="P2_GateHighways"/>
+        <reset_cue cue="P2_Paths"/>
+        <reset_cue cue="P4_Negation"/>
+      </actions>
+    </library>
+
+    <!-- ===================================================================================== -->
+    <!-- Main: runs once per save (on first load with the extension), owns all shared state       -->
+    <!-- ===================================================================================== -->
+    <cue name="Main" version="1">
+      <actions>
+        <set_value name="$Dir" exact="'atf_probes'"/>
+        <set_value name="$Session" exact="0"/>
+        <set_value name="global.$ATFP" exact="table[$enabled = true, $hook_calls = 0, $hook_rows = 0, $hook_rowcap = 20000, $hook_player = 0]"/>
+
+        <!-- The 12-sector local-highway ring, in ring order (design doc 4.2) -->
+        <set_value name="$RingMacros" exact="[macro.cluster_14_sector001_macro, macro.cluster_13_sector001_macro, macro.cluster_12_sector001_macro, macro.cluster_24_sector001_macro, macro.cluster_11_sector001_macro, macro.cluster_22_sector001_macro, macro.cluster_10_sector001_macro, macro.cluster_18_sector001_macro, macro.cluster_09_sector001_macro, macro.cluster_34_sector001_macro, macro.cluster_08_sector001_macro, macro.cluster_29_sector001_macro]"/>
+        <set_value name="$Ring" exact="[]"/>
+        <set_value name="$RingPos" exact="table[]"/>
+        <do_for_each name="$m" in="$RingMacros">
+          <find_sector name="$s" macro="$m" space="player.galaxy"/>
+          <do_if value="@$s.exists">
+            <append_to_list name="$Ring" exact="$s"/>
+            <set_value name="$RingPos.{$s}" exact="$Ring.count"/>
+          </do_if>
+        </do_for_each>
+
+        <create_group groupname="$P2Ships"/>
+        <set_value name="$P2Track" exact="table[]"/>
+        <create_group groupname="$P11Ships"/>
+        <set_value name="$P11Losses" exact="0"/>
+      </actions>
+      <cues>
+
+        <cue name="FirstSession">
+          <actions>
+            <include_actions ref="SessionStart"/>
+          </actions>
+        </cue>
+
+        <cue name="ReloadSession" instantiate="true">
+          <conditions>
+            <event_game_loaded/>
+          </conditions>
+          <actions>
+            <include_actions ref="SessionStart"/>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P1: seed hash. Every job ship: abs(seed) % 97 (cohort) and % 29 (vanilla's own use). -->
+        <!-- ================================================================================= -->
+        <cue name="P1_Seeds">
+          <delay exact="if @$P1_Busy then 1ms else if @$P1_Quick then 60s else 2h"/>
+          <actions>
+            <!-- first activation of a run: set up; later activations continue the chunked loop -->
+            <do_if value="not @$P1_Busy">
+              <set_value name="$P1_Quick" exact="false"/>
+              <set_value name="$P1_Snap" exact="@$P1_Snap + 1"/>
+              <find_ship name="$P1_List" space="player.galaxy" hasjob="true" multiple="true">
+                <match owner="faction.player" negate="true"/>
+              </find_ship>
+              <set_value name="$P1_I" exact="1"/>
+              <set_value name="$P1_N" exact="0"/>
+              <set_value name="$P1_NV" exact="0"/>
+              <set_value name="$P1_Stats" exact="table[]"/>
+              <debug_to_file name="'p1_seeds.csv'" directory="$Dir" text="'#cols;session;snap;time;ship;idcode;owner;job;purpose;class;seed;mod97;mod29;eligible;vanillacohort;formationleader;subordinates;commanderclass;iscommandeered;jobmainsector;sector;jobexpired;commandeerable'"/>
+              <set_value name="$P1_Busy" exact="true"/>
+            </do_if>
+            <do_all exact="[250, $P1_List.count - $P1_I + 1].min">
+              <set_value name="$p1s" exact="$P1_List.{$P1_I}"/>
+              <set_value name="$P1_I" exact="$P1_I + 1"/>
+              <do_if value="$p1s.exists">
+                <set_value name="$p1h" exact="abs($p1s.seed) % 97"/>
+                <set_value name="$p1elig" exact="$p1s.trueowner != faction.xenon and $p1s.trueowner != faction.khaak and ($p1s.primarypurpose == purpose.trade or $p1s.primarypurpose == purpose.mine)"/>
+                <set_value name="$p1v" exact="$p1h lt 24"/>
+                <do_if value="$p1elig">
+                  <set_value name="$P1_N" exact="$P1_N + 1"/>
+                  <do_if value="not $P1_Stats.{$p1s.trueowner}?">
+                    <set_value name="$P1_Stats.{$p1s.trueowner}" exact="[0, 0]"/>
+                  </do_if>
+                  <set_value name="$P1_Stats.{$p1s.trueowner}.{1}" exact="$P1_Stats.{$p1s.trueowner}.{1} + 1"/>
+                  <do_if value="$p1v">
+                    <set_value name="$P1_NV" exact="$P1_NV + 1"/>
+                    <set_value name="$P1_Stats.{$p1s.trueowner}.{2}" exact="$P1_Stats.{$p1s.trueowner}.{2} + 1"/>
+                  </do_if>
+                </do_if>
+                <debug_to_file name="'p1_seeds.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $P1_Snap, player.age, $p1s, $p1s.idcode, $p1s.trueowner.id, @$p1s.job, @$p1s.primarypurpose, $p1s.class, $p1s.seed, $p1h, abs($p1s.seed) % 29, $p1elig, $p1v, $p1s.isformationleader, $p1s.subordinates.count, @$p1s.commander.class, $p1s.iscommandeered, @$p1s.jobmainsector.macro.id, @$p1s.sector.macro.id, @$p1s.jobexpired, $p1s.iscommandeerable]"/>
+              </do_if>
+            </do_all>
+            <do_if value="not ($P1_I le $P1_List.count)">
+              <set_value name="$LogText" exact="'P1 snapshot %s: job ships=%s, eligible traders/miners=%s, vanilla cohort=%s (%s pct, target 24.7 pct)'.[$P1_Snap, $P1_List.count, $P1_N, $P1_NV, if $P1_N gt 0 then (100.0 * $P1_NV / $P1_N) else 0]"/>
+              <include_actions ref="Log"/>
+              <do_for_each name="$p1f" valuename="$p1c" in="$P1_Stats">
+                <set_value name="$LogText" exact="'P1   %s: eligible=%s vanilla=%s (%s pct)'.[$p1f.id, $p1c.{1}, $p1c.{2}, 100.0 * $p1c.{2} / [1, $p1c.{1}].max]"/>
+                <include_actions ref="Log"/>
+              </do_for_each>
+              <set_value name="$P1_Busy" exact="false"/>
+            </do_if>
+            <reset_cue cue="this"/>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P2a: every gate's highway chain. Derived triple: A = gate.exit.sector (where an      -->
+        <!-- arriving ship came from), B = gate.sector, C = gate.exithighway.exitjumpgate.exit.sector -->
+        <!-- ================================================================================= -->
+        <cue name="P2_GateHighways">
+          <delay exact="90s"/>
+          <actions>
+            <find_gate name="$P2G" space="player.galaxy" multiple="true"/>
+            <set_value name="$p2nhw" exact="0"/>
+            <set_value name="$p2nring" exact="0"/>
+            <debug_to_file name="'p2_gates.csv'" directory="$Dir" text="'#cols;session;gate;sector;sectorname;tosector;isaccelerator;exithighway;exithw_exitgate;exithw_tosector;entryhighway;entryhw_entrygate;entryhw_fromsector;ringtriple'"/>
+            <do_for_each name="$p2g" in="$P2G">
+              <set_value name="$p2hw" exact="@$p2g.exithighway"/>
+              <set_value name="$p2c" exact="@$p2hw.exitjumpgate.exit.sector"/>
+              <set_value name="$rt_a" exact="@$p2g.exit.sector"/>
+              <set_value name="$rt_b" exact="$p2g.sector"/>
+              <set_value name="$rt_c" exact="$p2c"/>
+              <include_actions ref="IsRingTriple"/>
+              <do_if value="$p2hw">
+                <set_value name="$p2nhw" exact="$p2nhw + 1"/>
+              </do_if>
+              <do_if value="$rt_result">
+                <set_value name="$p2nring" exact="$p2nring + 1"/>
+              </do_if>
+              <debug_to_file name="'p2_gates.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $p2g, @$p2g.sector.macro.id, @$p2g.sector.knownname, @$p2g.exit.sector.macro.id, @$p2g.isaccelerator, $p2hw, @$p2hw.exitjumpgate, @$p2c.macro.id, @$p2g.entryhighway, @$p2g.entryhighway.entryjumpgate, @$p2g.entryhighway.entryjumpgate.exit.sector.macro.id, $rt_result]"/>
+            </do_for_each>
+            <set_value name="$LogText" exact="'P2a gates=%s, gates with exithighway=%s, of which form a ring triple=%s (expected 24)'.[$P2G.count, $p2nhw, $p2nring]"/>
+            <include_actions ref="Log"/>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P2b: get_jump_path layout. Ring sector to ring sector, plus three hubs to sectors   -->
+        <!-- 2-5 jumps away; each with uselocalhighways true and false.                          -->
+        <!-- ================================================================================= -->
+        <cue name="P2_Paths">
+          <delay exact="if @$P2P_Busy then 1ms else 120s"/>
+          <actions>
+            <!-- first activation of a run: set up; later activations continue the chunked loop -->
+            <do_if value="not @$P2P_Busy">
+              <set_value name="$P2P_Pairs" exact="[]"/>
+              <do_for_each name="$p2a" in="$Ring">
+                <do_for_each name="$p2d" in="$Ring">
+                  <do_if value="$p2a != $p2d">
+                    <append_to_list name="$P2P_Pairs" exact="[$p2a, $p2d]"/>
+                  </do_if>
+                </do_for_each>
+              </do_for_each>
+              <do_for_each name="$p2m" in="[macro.cluster_14_sector001_macro, macro.cluster_01_sector001_macro, macro.cluster_24_sector001_macro]">
+                <find_sector name="$p2hub" macro="$p2m" space="player.galaxy"/>
+                <do_if value="@$p2hub.exists">
+                  <find_sector_in_range name="$p2near" object="$p2hub" mindistance="2" maxdistance="5" multiple="true"/>
+                  <do_for_each name="$p2d" in="$p2near">
+                    <append_to_list name="$P2P_Pairs" exact="[$p2hub, $p2d]"/>
+                  </do_for_each>
+                </do_if>
+              </do_for_each>
+              <set_value name="$P2P_I" exact="1"/>
+              <set_value name="$P2P_Unmapped" exact="0"/>
+              <set_value name="$P2P_Elems" exact="0"/>
+              <set_value name="$P2P_Empty" exact="0"/>
+              <debug_to_file name="'p2_pathelems.csv'" directory="$Dir" text="'#cols;session;pair;usehw;from;to;idx;elem;class;elemsector;elemmacro'"/>
+              <debug_to_file name="'p2_paths.csv'" directory="$Dir" text="'#cols;session;pair;usehw;from;to;nelems;nunmapped;sectorseq;ringtriples;gatedistance'"/>
+              <set_value name="$P2P_Busy" exact="true"/>
+            </do_if>
+            <do_all exact="[3, $P2P_Pairs.count - $P2P_I + 1].min">
+              <set_value name="$p2pa" exact="$P2P_Pairs.{$P2P_I}.{1}"/>
+              <set_value name="$p2pd" exact="$P2P_Pairs.{$P2P_I}.{2}"/>
+              <do_for_each name="$p2usehw" in="[true, false]">
+                <get_jump_path component="$p2path" multiple="true" uselocalhighways="$p2usehw">
+                  <start object="$p2pa"/>
+                  <end object="$p2pd"/>
+                </get_jump_path>
+                <set_value name="$p2seq" exact="[]"/>
+                <set_value name="$p2un" exact="0"/>
+                <do_if value="not @$p2path.count">
+                  <set_value name="$P2P_Empty" exact="$P2P_Empty + 1"/>
+                </do_if>
+                <do_for_each name="$p2e" counter="$p2k" in="@$p2path">
+                  <set_value name="$p2es" exact="if @$p2e.isclass.sector then $p2e else @$p2e.sector"/>
+                  <do_if value="not $p2es">
+                    <set_value name="$p2un" exact="$p2un + 1"/>
+                  </do_if>
+                  <do_elseif value="not $p2seq.count or $p2seq.last != $p2es">
+                    <append_to_list name="$p2seq" exact="$p2es"/>
+                  </do_elseif>
+                  <set_value name="$P2P_Elems" exact="$P2P_Elems + 1"/>
+                  <debug_to_file name="'p2_pathelems.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $P2P_I, $p2usehw, $p2pa.macro.id, $p2pd.macro.id, $p2k, $p2e, @$p2e.class, @$p2es.macro.id, @$p2e.macro.id]"/>
+                </do_for_each>
+                <set_value name="$P2P_Unmapped" exact="$P2P_Unmapped + $p2un"/>
+                <set_value name="$p2seqtxt" exact="''"/>
+                <set_value name="$p2rt" exact="0"/>
+                <do_for_each name="$p2x" counter="$p2j" in="$p2seq">
+                  <set_value name="$p2seqtxt" exact="$p2seqtxt + (if $p2j gt 1 then '>' else '') + $p2x.macro.id"/>
+                  <do_if value="$p2j gt 1 and $p2j lt $p2seq.count">
+                    <set_value name="$rt_a" exact="$p2seq.{$p2j - 1}"/>
+                    <set_value name="$rt_b" exact="$p2x"/>
+                    <set_value name="$rt_c" exact="$p2seq.{$p2j + 1}"/>
+                    <include_actions ref="IsRingTriple"/>
+                    <do_if value="$rt_result">
+                      <set_value name="$p2rt" exact="$p2rt + 1"/>
+                    </do_if>
+                  </do_if>
+                </do_for_each>
+                <debug_to_file name="'p2_paths.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $P2P_I, $p2usehw, $p2pa.macro.id, $p2pd.macro.id, @$p2path.count, $p2un, $p2seqtxt, $p2rt, @$p2pa.gatedistance.{$p2pd}]"/>
+              </do_for_each>
+              <set_value name="$P2P_I" exact="$P2P_I + 1"/>
+            </do_all>
+            <do_if value="not ($P2P_I le $P2P_Pairs.count)">
+              <set_value name="$LogText" exact="'P2b paths: pairs=%s (x2 variants), elements=%s, elements not mapping to a sector=%s, empty paths=%s'.[$P2P_Pairs.count, $P2P_Elems, $P2P_Unmapped, $P2P_Empty]"/>
+              <include_actions ref="Log"/>
+              <set_value name="$P2P_Busy" exact="false"/>
+            </do_if>
+            <do_if value="$P2P_Busy">
+              <reset_cue cue="this"/>
+            </do_if>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P2c: highway passages. Job ships seen in ring sectors are tracked zone by zone.      -->
+        <!-- One row per sector passage: exposure = seconds spent in the sector outside a local   -->
+        <!-- highway. L/XL ships are included as a control (they cannot use local highways).     -->
+        <!-- ================================================================================= -->
+        <cue name="P2_Recruit">
+          <delay exact="60s"/>
+          <actions>
+            <do_if value="not @$P2_HeaderDone">
+              <set_value name="$P2_HeaderDone" exact="true"/>
+              <debug_to_file name="'p2_passages.csv'" directory="$Dir" text="'#cols;session;time;ship;idcode;owner;class;purpose;job;formationleader;subordinates;from;sector;to;ringtriple;zoneseq;exposed_s;total_s;order;recruitedinside'"/>
+            </do_if>
+            <do_if value="$Ring.count == 12 and $P2Ships.count lt 300">
+              <find_ship name="$p2r" space="$Ring" hasjob="true" multiple="true">
+                <match owner="[faction.player, faction.xenon, faction.khaak]" negate="true"/>
+              </find_ship>
+              <do_for_each name="$p2s" in="$p2r">
+                <do_if value="$P2Ships.count lt 300 and not $P2Ships.indexof.{$p2s} and ($p2s.primarypurpose == purpose.trade or $p2s.primarypurpose == purpose.mine)">
+                  <set_value name="$p2big" exact="$p2s.isclass.ship_l or $p2s.isclass.ship_xl"/>
+                  <do_if value="not $p2big or @$P2_BigCount lt 60">
+                    <do_if value="$p2big">
+                      <set_value name="$P2_BigCount" exact="@$P2_BigCount + 1"/>
+                    </do_if>
+                    <add_to_group groupname="$P2Ships" object="$p2s"/>
+                    <set_value name="$zc_zone" exact="$p2s.zone"/>
+                    <include_actions ref="ZoneCode"/>
+                    <set_value name="$P2Track.{$p2s}" exact="table[$from = null, $sec = $p2s.sector, $enter = player.age, $last = player.age, $hw = ($zc_code == 'H'), $exp = 0, $seq = $zc_code, $seqn = 1, $inside = true]"/>
+                  </do_if>
+                </do_if>
+              </do_for_each>
+            </do_if>
+            <reset_cue cue="this"/>
+          </actions>
+        </cue>
+
+        <cue name="P2_ZoneChange" instantiate="true">
+          <conditions>
+            <event_object_changed_zone group="$P2Ships"/>
+          </conditions>
+          <actions>
+            <set_value name="$p2s" exact="event.object"/>
+            <set_value name="$p2t" exact="@$P2Track.{$p2s}"/>
+            <do_if value="$p2t">
+              <set_value name="$p2now" exact="player.age"/>
+              <set_value name="$zc_zone" exact="event.param"/>
+              <include_actions ref="ZoneCode"/>
+              <set_value name="$p2new" exact="@event.param.sector"/>
+              <do_if value="not $p2t.$hw">
+                <set_value name="$p2t.$exp" exact="$p2t.$exp + ($p2now - $p2t.$last)"/>
+              </do_if>
+              <set_value name="$p2t.$last" exact="$p2now"/>
+              <do_if value="$p2new != $p2t.$sec">
+                <!-- passage through $p2t.$sec ended -->
+                <do_if value="$p2t.$sec and @$RingPos.{$p2t.$sec}">
+                  <set_value name="$rt_a" exact="$p2t.$from"/>
+                  <set_value name="$rt_b" exact="$p2t.$sec"/>
+                  <set_value name="$rt_c" exact="$p2new"/>
+                  <include_actions ref="IsRingTriple"/>
+                  <debug_to_file name="'p2_passages.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $p2now, $p2s, $p2s.idcode, $p2s.trueowner.id, $p2s.class, @$p2s.primarypurpose, @$p2s.job, $p2s.isformationleader, $p2s.subordinates.count, @$p2t.$from.macro.id, $p2t.$sec.macro.id, @$p2new.macro.id, $rt_result, $p2t.$seq, $p2t.$exp, $p2now - $p2t.$enter, @$p2s.order.id, $p2t.$inside]"/>
+                </do_if>
+                <do_if value="$p2new and not @$RingPos.{$p2new}">
+                  <!-- left the ring: stop tracking -->
+                  <remove_from_group group="$P2Ships" object="$p2s"/>
+                  <remove_value name="$P2Track.{$p2s}"/>
+                </do_if>
+                <do_else>
+                  <set_value name="$p2t.$from" exact="$p2t.$sec"/>
+                  <set_value name="$p2t.$sec" exact="$p2new"/>
+                  <set_value name="$p2t.$enter" exact="$p2now"/>
+                  <set_value name="$p2t.$exp" exact="0"/>
+                  <set_value name="$p2t.$seq" exact="''"/>
+                  <set_value name="$p2t.$seqn" exact="0"/>
+                  <set_value name="$p2t.$inside" exact="false"/>
+                </do_else>
+              </do_if>
+              <do_if value="$P2Track.{$p2s}?">
+                <set_value name="$p2t.$hw" exact="$zc_code == 'H'"/>
+                <do_if value="$p2t.$seqn lt 40">
+                  <set_value name="$p2t.$seq" exact="$p2t.$seq + $zc_code"/>
+                  <set_value name="$p2t.$seqn" exact="$p2t.$seqn + 1"/>
+                </do_if>
+              </do_if>
+            </do_if>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P4: negated owner filters. Three ways to get non-player/Xenon/Kha'ak build storages. -->
+        <!-- ================================================================================= -->
+        <cue name="P4_Negation">
+          <delay exact="150s"/>
+          <actions>
+            <set_value name="$p4ex" exact="[faction.player, faction.xenon, faction.khaak]"/>
+            <find_object name="$p4all" class="class.buildstorage" space="player.galaxy" multiple="true"/>
+            <set_value name="$p4script" exact="0"/>
+            <do_for_each name="$p4b" in="$p4all">
+              <do_if value="not $p4ex.indexof.{$p4b.trueowner}">
+                <set_value name="$p4script" exact="$p4script + 1"/>
+              </do_if>
+            </do_for_each>
+            <find_object name="$p4n1" class="class.buildstorage" space="player.galaxy" owner="$p4ex" negateownerfilter="true" multiple="true"/>
+            <find_object name="$p4n2" class="class.buildstorage" space="player.galaxy" multiple="true">
+              <match owner="$p4ex" negate="true"/>
+            </find_object>
+            <set_value name="$p4bad1" exact="0"/>
+            <do_for_each name="$p4b" in="$p4n1">
+              <do_if value="$p4ex.indexof.{$p4b.trueowner}">
+                <set_value name="$p4bad1" exact="$p4bad1 + 1"/>
+              </do_if>
+            </do_for_each>
+            <set_value name="$p4bad2" exact="0"/>
+            <do_for_each name="$p4b" in="$p4n2">
+              <do_if value="$p4ex.indexof.{$p4b.trueowner}">
+                <set_value name="$p4bad2" exact="$p4bad2 + 1"/>
+              </do_if>
+            </do_for_each>
+            <set_value name="$LogText" exact="'P4 build storages: all=%s, kept by script filter=%s | negateownerfilter attr: found=%s wrongly included=%s | match negate: found=%s wrongly included=%s'.[$p4all.count, $p4script, $p4n1.count, $p4bad1, $p4n2.count, $p4bad2]"/>
+            <include_actions ref="Log"/>
+            <!-- same test on job ships (much larger sample) -->
+            <find_ship name="$p4sall" space="player.galaxy" hasjob="true" multiple="true"/>
+            <set_value name="$p4sscript" exact="0"/>
+            <do_for_each name="$p4b" in="$p4sall">
+              <do_if value="not $p4ex.indexof.{$p4b.trueowner}">
+                <set_value name="$p4sscript" exact="$p4sscript + 1"/>
+              </do_if>
+            </do_for_each>
+            <find_ship name="$p4s1" space="player.galaxy" hasjob="true" owner="$p4ex" negateownerfilter="true" multiple="true"/>
+            <find_ship name="$p4s2" space="player.galaxy" hasjob="true" multiple="true">
+              <match owner="$p4ex" negate="true"/>
+            </find_ship>
+            <set_value name="$LogText" exact="'P4 job ships: all=%s, kept by script filter=%s | negateownerfilter attr: found=%s | match negate: found=%s'.[$p4sall.count, $p4sscript, $p4s1.count, $p4s2.count]"/>
+            <include_actions ref="Log"/>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P5 / P9 / B1 report: reads what the aiscript patches recorded.                       -->
+        <!-- ================================================================================= -->
+        <cue name="P5_Report">
+          <delay exact="10min"/>
+          <actions>
+            <set_value name="$p5calls" exact="@global.$ATFP.$hook_calls"/>
+            <set_value name="$p5a" exact="@global.$ATFP.$p5a"/>
+            <set_value name="$p5c" exact="@global.$ATFP.$p5c"/>
+            <set_value name="$p5verdict" exact="if not $p5calls then 'NO HOOK CALLS: logging op failed or whole diff file rejected (check debuglog for atf_probe5_no_such_node)' else if $p5a and $p5c then 'bad selector skipped only its own op' else if $p5a then 'processing STOPPED at the bad op (later ops lost)' else 'unexpected: marker A missing'"/>
+            <set_value name="$LogText" exact="'P5/P9 hook calls total=%s (player ships=%s), rows written this session=%s | P5 markers A=%s C=%s: %s'.[$p5calls, @global.$ATFP.$hook_player, @global.$ATFP.$hook_rows, $p5a, $p5c, $p5verdict]"/>
+            <include_actions ref="Log"/>
+            <set_value name="$p5b1" exact="@global.$ATFP_B1Last"/>
+            <set_value name="$LogText" exact="'B1 anchor: CV acceptances counted=%s | last: time=%s cv=%s param2=%s param2.class=%s param2.sector=%s site owner=%s cv owner=%s'.[@global.$ATFP_B1Hits, @$p5b1.{1}, @$p5b1.{2}, @$p5b1.{3}, @$p5b1.{3}.class, @$p5b1.{4}.knownname, @$p5b1.{5}.id, @$p5b1.{6}.id]"/>
+            <include_actions ref="Log"/>
+            <reset_cue cue="this"/>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P10: NPC build storages. Is neededsequenceresources the total or the remainder?      -->
+        <!-- How long do builds wait for wares / for a CV? Which are defence stations?            -->
+        <!-- ================================================================================= -->
+        <cue name="P10_BuildStorages">
+          <delay exact="if @$P10_Busy then 1ms else 10min"/>
+          <actions>
+            <!-- first activation of a run: set up; later activations continue the chunked loop -->
+            <do_if value="not @$P10_Busy">
+              <set_value name="$P10_Snap" exact="@$P10_Snap + 1"/>
+              <find_object name="$P10_List" class="class.buildstorage" space="player.galaxy" multiple="true">
+                <match owner="faction.player" negate="true"/>
+              </find_object>
+              <find_station name="$p10def" space="player.galaxy" planneddefencestation="true" multiple="true"/>
+              <set_value name="$P10_Def" exact="table[]"/>
+              <do_for_each name="$p10d" in="$p10def">
+                <set_value name="$P10_Def.{$p10d}" exact="true"/>
+              </do_for_each>
+              <set_value name="$P10_I" exact="1"/>
+              <do_if value="$P10_Snap == 1">
+                <debug_to_file name="'p10_buildstorages.csv'" directory="$Dir" text="'#cols;session;snap;time;bs;owner;sector;sectorowner;contested;base;basemacro;planneddefence;hasprocessor;waitres;waitcv;waitstorage;cv;cvdeployed;nwares;needunits;cargounits;buildage;queuedage;isbuilding'"/>
+                <debug_to_file name="'p10_wares.csv'" directory="$Dir" text="'#cols;session;snap;time;bs;ware;need;cargo'"/>
+              </do_if>
+              <set_value name="$P10_Busy" exact="true"/>
+            </do_if>
+            <do_all exact="[20, $P10_List.count - $P10_I + 1].min">
+              <set_value name="$p10b" exact="$P10_List.{$P10_I}"/>
+              <set_value name="$P10_I" exact="$P10_I + 1"/>
+              <do_if value="$p10b.exists">
+                <set_value name="$p10bp" exact="@$p10b.buildprocessor"/>
+                <set_value name="$p10bm" exact="@$p10bp.buildmodule"/>
+                <set_value name="$p10wares" exact="if @$p10bp.neededsequenceresources.list.count gt 0 then $p10bp.neededsequenceresources.list else []" comment="read the property directly each time (as P6 does): a copy in a variable came back empty"/>
+                <set_value name="$p10nu" exact="0"/>
+                <set_value name="$p10cu" exact="0"/>
+                <do_for_each name="$p10w" in="$p10wares">
+                  <set_value name="$p10n" exact="$p10bp.neededsequenceresources.{$p10w}.count"/>
+                  <set_value name="$p10c" exact="$p10b.cargo.{$p10w}.count"/>
+                  <set_value name="$p10nu" exact="$p10nu + $p10n"/>
+                  <set_value name="$p10cu" exact="$p10cu + [$p10n, $p10c].min"/>
+                  <debug_to_file name="'p10_wares.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s'.[$Session, $P10_Snap, player.age, $p10b, $p10w.id, $p10n, $p10c]"/>
+                </do_for_each>
+                <debug_to_file name="'p10_buildstorages.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $P10_Snap, player.age, $p10b, $p10b.trueowner.id, @$p10b.sector.macro.id, @$p10b.sector.owner.id, @$p10b.sector.iscontested, @$p10b.base, @$p10b.base.macro.id, @$P10_Def.{$p10b.base}, $p10bp != null, @$p10bp.iswaitingforresources, @$p10bp.iswaitingforconstructionvessel, @$p10bp.iswaitingforstorage, @$p10bm.constructionvessel, @$p10bm.constructionvesseldeployed, $p10wares.count, $p10nu, $p10cu, @$p10bp.build.age, @$p10bp.queuedbuild.age, @$p10bp.isbuilding]"/>
+              </do_if>
+            </do_all>
+            <do_if value="not ($P10_I le $P10_List.count)">
+              <set_value name="$P10_Busy" exact="false"/>
+            </do_if>
+            <reset_cue cue="this"/>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P11: economy-ship losses (trade, mine, build) and an hourly census per faction.      -->
+        <!-- Baseline for "do economy ships die in Xenon space?" and for later A/B comparisons.   -->
+        <!-- ================================================================================= -->
+        <cue name="P11_Recruit">
+          <delay exact="if @$P11_Started then 1h else 30s"/>
+          <actions>
+            <do_if value="not @$P11_Started">
+              <set_value name="$P11_Started" exact="true"/>
+              <debug_to_file name="'p11_losses.csv'" directory="$Dir" text="'#cols;session;time;ship;idcode;macro;class;owner;purpose;job;sector;sectorname;sectorowner;contested;onlocalhighway;zonecode;killer;killerclass;killerowner;killmethod;order;commanderclass;iscommandeered;mod97;isdeployedcv;jobmainsector'"/>
+              <debug_to_file name="'p11_census.csv'" directory="$Dir" text="'#cols;session;time;owner;trade;mine;build;losses_so_far'"/>
+            </do_if>
+            <find_ship name="$p11l" space="player.galaxy" hasjob="true" multiple="true">
+              <match owner="[faction.player, faction.xenon, faction.khaak]" negate="true"/>
+            </find_ship>
+            <set_value name="$p11c" exact="table[]"/>
+            <do_if value="not $P11Info?">
+              <set_value name="$P11Info" exact="table[]" comment="seed -> [job, commander class]. A destroyed ship's job and commander cannot be read; a destroyed component is no use as a key and string keys are refused, but the seed stays readable"/>
+            </do_if>
+            <do_for_each name="$p11s" in="$p11l">
+              <set_value name="$p11p" exact="if $p11s.primarypurpose == purpose.trade then 1 else if $p11s.primarypurpose == purpose.mine then 2 else if $p11s.primarypurpose == purpose.build then 3 else 0"/>
+              <do_if value="$p11p">
+                <add_to_group groupname="$P11Ships" object="$p11s"/>
+                <set_value name="$P11Info.{$p11s.seed}" exact="[if @$p11s.job then $p11s.job else 'none', if @$p11s.commander then $p11s.commander.class else 'none']"/>
+                <do_if value="not $p11c.{$p11s.trueowner}?">
+                  <set_value name="$p11c.{$p11s.trueowner}" exact="[0, 0, 0]"/>
+                </do_if>
+                <set_value name="$p11c.{$p11s.trueowner}.{$p11p}" exact="$p11c.{$p11s.trueowner}.{$p11p} + 1"/>
+              </do_if>
+            </do_for_each>
+            <set_value name="$p11zero" exact="''"/>
+            <do_for_each name="$p11f" valuename="$p11v" in="$p11c">
+              <debug_to_file name="'p11_census.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s'.[$Session, player.age, $p11f.id, $p11v.{1}, $p11v.{2}, $p11v.{3}, $P11Losses]"/>
+              <do_if value="$p11v.{3} == 0">
+                <set_value name="$p11zero" exact="$p11zero + ' ' + $p11f.id"/>
+              </do_if>
+            </do_for_each>
+            <set_value name="$LogText" exact="'P11 census: tracked economy ships=%s, losses so far=%s, factions with trade/mine ships but ZERO CVs:%s'.[$P11Ships.count, $P11Losses, $p11zero]"/>
+            <include_actions ref="Log"/>
+            <reset_cue cue="this"/>
+          </actions>
+        </cue>
+
+        <cue name="P11_NewJobShip" instantiate="true">
+          <conditions>
+            <event_job_ship_activated/>
+          </conditions>
+          <actions>
+            <set_value name="$p11n" exact="event.param"/>
+            <do_if value="@$p11n.exists and $p11n.trueowner != faction.player and $p11n.trueowner != faction.xenon and $p11n.trueowner != faction.khaak and ($p11n.primarypurpose == purpose.trade or $p11n.primarypurpose == purpose.mine or $p11n.primarypurpose == purpose.build)">
+              <add_to_group groupname="$P11Ships" object="$p11n"/>
+              <do_if value="$P11Info?">
+                <set_value name="$P11Info.{$p11n.seed}" exact="[if @$p11n.job then $p11n.job else 'none', if @$p11n.commander then $p11n.commander.class else 'none']"/>
+              </do_if>
+            </do_if>
+          </actions>
+        </cue>
+
+        <cue name="P11_Destroyed" instantiate="true">
+          <conditions>
+            <event_object_destroyed group="$P11Ships"/>
+          </conditions>
+          <actions>
+            <set_value name="$P11Losses" exact="$P11Losses + 1"/>
+            <!-- job and commanderclass columns fall back to the values recorded when the ship was tracked -->
+            <set_value name="$p11d" exact="event.object"/>
+            <set_value name="$p11k" exact="event.param"/>
+            <set_value name="$zc_zone" exact="@$p11d.zone"/>
+            <include_actions ref="ZoneCode"/>
+            <debug_to_file name="'p11_losses.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, player.age, $p11d, @$p11d.idcode, @$p11d.macro.id, @$p11d.class, @$p11d.trueowner.id, @$p11d.primarypurpose, if @$p11d.job then $p11d.job else @$P11Info.{$p11d.seed}.{1}, @$p11d.sector.macro.id, @$p11d.sector.knownname, @$p11d.sector.owner.id, @$p11d.sector.iscontested, $zc_code == 'H', $zc_code, $p11k, @$p11k.class, @$p11k.trueowner.id, event.param2, @$p11d.order.id, if @$p11d.commander then $p11d.commander.class else @$P11Info.{$p11d.seed}.{2}, @$p11d.iscommandeered, if @$p11d.seed then abs($p11d.seed) % 97 else -1, @$p11d.isdeployedconstructionvessel, @$p11d.jobmainsector.macro.id]"/>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- P12: per-sector threat snapshot, the raw inputs of the danger rule (design doc 4.1). -->
+        <!-- Join with p11_losses offline to choose MinThreat / Ratio.                            -->
+        <!-- ================================================================================= -->
+        <cue name="P12_Threat">
+          <delay exact="if @$P12_Busy then 1ms else if @$P12_Sweep then 30min else 3min"/>
+          <actions>
+            <!-- first activation of a run: set up; later activations continue the chunked loop -->
+            <do_if value="not @$P12_Busy">
+              <set_value name="$P12_Sweep" exact="@$P12_Sweep + 1"/>
+              <find_sector name="$P12_List" space="player.galaxy" multiple="true"/>
+              <set_value name="$P12_I" exact="1"/>
+              <set_value name="$P12_Start" exact="player.age"/>
+              <set_value name="$P12_StartSys" exact="player.systemtime.{'%H:%M:%S'}"/>
+              <set_value name="$P12_Ships" exact="0"/>
+              <do_if value="$P12_Sweep == 1">
+                <debug_to_file name="'p12_threat.csv'" directory="$Dir" text="'#cols;session;sweep;time;sector;sectorname;owner;contested;xen_n;xen_threat;def_n;def_threat;otherfight_n;otherfight_threat;econ_n;xen_stations;other_stations;ships_scanned'"/>
+              </do_if>
+              <set_value name="$P12_Busy" exact="true"/>
+            </do_if>
+            <do_all exact="[1, $P12_List.count - $P12_I + 1].min" comment="one sector per frame, as the danger map will (design doc 4.1)">
+              <set_value name="$p12s" exact="$P12_List.{$P12_I}"/>
+              <set_value name="$P12_I" exact="$P12_I + 1"/>
+              <find_ship name="$p12all" space="$p12s" masstraffic="false" unit="false" multiple="true"/>
+              <set_value name="$p12xn" exact="0"/>
+              <set_value name="$p12xt" exact="0"/>
+              <set_value name="$p12dn" exact="0"/>
+              <set_value name="$p12dt" exact="0"/>
+              <set_value name="$p12on" exact="0"/>
+              <set_value name="$p12ot" exact="0"/>
+              <set_value name="$p12en" exact="0"/>
+              <do_for_each name="$p12x" in="$p12all">
+                <do_if value="$p12x.isclass.{[class.ship_s, class.ship_m, class.ship_l, class.ship_xl]}">
+                  <set_value name="$p12own" exact="$p12x.trueowner"/>
+                  <do_if value="$p12x.primarypurpose == purpose.fight">
+                    <do_if value="$p12own == faction.xenon or $p12own == faction.khaak">
+                      <set_value name="$p12xn" exact="$p12xn + 1"/>
+                      <set_value name="$p12xt" exact="$p12xt + $p12x.threatscore"/>
+                    </do_if>
+                    <do_elseif value="$p12own.hasrelation.enemy.{faction.xenon}">
+                      <set_value name="$p12dn" exact="$p12dn + 1"/>
+                      <set_value name="$p12dt" exact="$p12dt + $p12x.threatscore"/>
+                    </do_elseif>
+                    <do_else>
+                      <set_value name="$p12on" exact="$p12on + 1"/>
+                      <set_value name="$p12ot" exact="$p12ot + $p12x.threatscore"/>
+                    </do_else>
+                  </do_if>
+                  <do_elseif value="$p12own != faction.xenon and $p12own != faction.khaak and ($p12x.primarypurpose == purpose.trade or $p12x.primarypurpose == purpose.mine or $p12x.primarypurpose == purpose.build)">
+                    <set_value name="$p12en" exact="$p12en + 1"/>
+                  </do_elseif>
+                </do_if>
+              </do_for_each>
+              <find_station name="$p12st" space="$p12s" multiple="true"/>
+              <set_value name="$p12xs" exact="0"/>
+              <do_for_each name="$p12x" in="$p12st">
+                <do_if value="$p12x.trueowner == faction.xenon or $p12x.trueowner == faction.khaak">
+                  <set_value name="$p12xs" exact="$p12xs + 1"/>
+                </do_if>
+              </do_for_each>
+              <set_value name="$P12_Ships" exact="$P12_Ships + $p12all.count"/>
+              <debug_to_file name="'p12_threat.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $P12_Sweep, player.age, $p12s.macro.id, $p12s.knownname, @$p12s.owner.id, $p12s.iscontested, $p12xn, $p12xt, $p12dn, $p12dt, $p12on, $p12ot, $p12en, $p12xs, $p12st.count - $p12xs, $p12all.count]"/>
+            </do_all>
+            <do_if value="not ($P12_I le $P12_List.count)">
+              <set_value name="$LogText" exact="'P12 sweep %s: sectors=%s, ships scanned=%s, game time %ss (1 sector per frame), wall clock %s to %s'.[$P12_Sweep, $P12_List.count, $P12_Ships, player.age - $P12_Start, $P12_StartSys, player.systemtime.{'%H:%M:%S'}]"/>
+              <include_actions ref="Log"/>
+              <set_value name="$P12_Busy" exact="false"/>
+            </do_if>
+            <reset_cue cue="this"/>
+          </actions>
+        </cue>
+
+      </cues>
+    </cue>
+  </cues>
+</mdscript>

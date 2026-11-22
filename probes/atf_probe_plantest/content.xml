@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- After the Fall - plan test probe. CHANGES THE GAME: spawns test stations in Argon Prime from
+     several construction plans, logs what was built, then destroys them. Throwaway saves only;
+     quit without saving. Not shipped. -->
+<content id="atf_probe_plantest" name="ATF probe: plan test (ACTIVE - throwaway saves only)" author="Franko F" version="100" date="2026-11-21" save="0" enabled="1" sync="false"
+    description="Spawns stations from stacked and unstacked defence plans to see which modules the game builds. Writes to logs/atf_probe_plantest (needs -scriptlogfiles).">
+  <dependency version="900"/>
+  <dependency id="ws_3306781107" optional="true" name="after the fall"/>
+</content>

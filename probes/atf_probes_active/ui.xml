@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ATF probe 7 only. Lua from extensions loads only when Protected UI Mode is OFF. -->
+<addon name="atf_probes_active" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../ui/core/addon.xsd">
+  <environment type="menus">
+    <file name="ui/atf_probe7.lua" />
+  </environment>
+</addon>

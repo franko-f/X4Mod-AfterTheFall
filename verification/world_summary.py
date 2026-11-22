@@ -22,8 +22,20 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _STATION_MOVE_RE = re.compile(r"^//god/stations/station\[@id='([^']+)'\]/location/@(class|macro)$")
 _STATION_REMOVE_RE = re.compile(r"^//god/stations/station\[@id='([^']+)'\]$")
 _PRODUCT_QUOTA_RE = re.compile(r"^//god/products/product\[@id='([^']+)'\]/quotas/quota/@(\w+)$")
-_JOB_QUOTA_RE = re.compile(r"^//jobs/job\[@id='([^']+)'\]/quota$")
-_JOB_ENV_RE = re.compile(r"^//jobs/job\[@id='([^']+)'\]/environment$")
+# A vanilla job edit: the whole element or one of its attributes (or a child's, for
+# quality/variation). The summary reports the PATCHED element, so it doesn't care
+# whether the mod writes a whole-element replace or attribute-level edits.
+_JOB_EDIT_RE = re.compile(r"^//jobs/job\[@id='([^']+)'\](?:/(quota|environment|ship/loadout/quality))?(?:/.*)?$")
+VANILLA = os.path.join(REPO, "X4_unpacked_data", "9.0")
+
+
+def _patched(relpath, root):
+    """The vanilla document at relpath (DLC layered) with the mod's diff applied."""
+    doc = x4xml.build_virtual_doc(VANILLA, relpath, [])
+    if doc is None:
+        raise SystemExit(f"world_summary: no vanilla {relpath} under {VANILLA}")
+    x4xml.apply_diff(doc, root, relpath)
+    return doc
 
 
 def _fmt_attrs(el, keys):
@@ -67,29 +79,50 @@ def summarise_god(root, lines):
         else:
             lines.append(f"other-op {op.tag} {sel}")
 
-    for station_id, parts in moves.items():
-        lines.append(f"station-move {station_id} -> {parts.get('class', '?')}:{parts.get('macro', '?')}")
+    # A moved station's location as patched (the class edit is left out when the
+    # station already sits at sector level).
+    if moves:
+        doc = _patched("libraries/god.xml", root)
+        for station_id in moves:
+            loc = doc.find(f"./stations/station[@id='{station_id}']/location")
+            where = f"{loc.get('class')}:{loc.get('macro')}" if loc is not None else "?:?"
+            lines.append(f"station-move {station_id} -> {where}")
 
 
 def summarise_jobs(root, lines):
+    edits = []  # (job id, edited part), in op order, each once
     for op in root:
         if not x4xml.is_element(op):
             continue
         sel = op.get("sel", "")
+        m = _JOB_EDIT_RE.match(sel)
         if op.tag == "add" and sel == "/jobs":
             for job in op:
                 if x4xml.is_element(job):
                     lines.append(f"job-add {job.get('id')}")
-        elif op.tag == "replace" and _JOB_QUOTA_RE.match(sel):
-            quota = op.find("quota")
-            attrs = _fmt_attrs(quota, ["galaxy", "maxgalaxy", "cluster", "sector"]) if quota is not None else "?"
-            lines.append(f"job-quota {_JOB_QUOTA_RE.match(sel).group(1)} {attrs}")
-        elif op.tag in ("replace", "add") and _JOB_ENV_RE.match(sel):
-            env = op.find("environment")
-            attrs = _fmt_attrs(env, ["preferbuilding", "buildatshipyard"]) if env is not None else "?"
-            lines.append(f"job-preferbuild {_JOB_ENV_RE.match(sel).group(1)} {attrs}")
+        elif m and m.group(2):
+            edits.append((m.group(1), m.group(2)))
+        elif m and op.tag == "add" and op.find("environment") is not None:
+            edits.append((m.group(1), "environment"))  # a whole new <environment>
         else:
             lines.append(f"other-op {op.tag} {sel}")
+
+    if not edits:
+        return
+    doc = _patched("libraries/jobs.xml", root)
+    for job_id, part in dict.fromkeys(edits):
+        el = doc.find(f"./job[@id='{job_id}']/{part}")
+        if part == "quota":
+            attrs = _fmt_attrs(el, ["galaxy", "maxgalaxy", "cluster", "sector"]) if el is not None else "?"
+            lines.append(f"job-quota {job_id} {attrs}")
+        elif part == "environment":
+            attrs = _fmt_attrs(el, ["preferbuilding", "buildatshipyard"]) if el is not None else "?"
+            lines.append(f"job-preferbuild {job_id} {attrs}")
+        else:
+            variation = el.find("variation") if el is not None else None
+            lines.append(f"job-quality {job_id} "
+                         f"exact={el.get('exact') if el is not None else '?'} "
+                         f"variation={variation.get('exact') if variation is not None else '-'}")
 
 
 def summarise_mapdefaults(root, lines):

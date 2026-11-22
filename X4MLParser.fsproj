@@ -20,9 +20,11 @@
     <Compile Include="dataJobs.fs" />
     <Compile Include="dataPlans.fs" />
     <Compile Include="dataWares.fs" />
+    <Compile Include="dataSafety.fs" />
     <Compile Include="ships.fs" />
     <Compile Include="resources.fs" />
     <Compile Include="gates.fs" />
+    <Compile Include="safety.fs" />
     <Compile Include="jobs.fs" />
     <Compile Include="god.fs" />
     <Compile Include="productQuotaInfo.fs" />

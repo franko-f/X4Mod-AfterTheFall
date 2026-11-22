@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  After the Fall - bastion plan probe (read-only).
+
+  Question: does a bastion really have both stacked copies of its defence plan?
+  The repair drone probe read modules.all.count and units.maxcount for every bastion and both matched
+  ONE copy of the vanilla plan exactly (Argon 18 modules / 170 units of a 36-entry plan), while
+  bastions have been seen in game with two sets of modules. This probe measures the same thing
+  several independent ways, so a wrong property cannot fool all of them:
+    - module counts by state (all / operational / construction / wreck)
+    - a separate component search (find_object_component class.module, and class.defencemodule)
+    - every module's height above the station (the second copy sits about 2 km above the first)
+    - the station's construction sequence and planned sequence, entry by entry (macro and stage)
+    - staged-construction flags and the build storage state (is the second copy queued?)
+
+  Covers every planned defence station, so bastions can be compared with vanilla defence stations.
+  Snapshots: 30 s after each load, then 10 and 20 minutes later, then every hour. Module and sequence rows: first
+  snapshot of a session, and again for any station whose module count changed.
+
+  Output: <X4 user folder>/logs/atf_probe_bastionplan/*.csv and summary.log (needs -scriptlogfiles).
+  Analyse with probes/analyse_bastionplan.py. Lint with probes/lint_md.py before changing.
+-->
+<mdscript name="ATF_ProbeBastionPlan" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+  <cues>
+
+    <!-- in: $LogText -->
+    <library name="Log">
+      <actions>
+        <debug_to_file name="'summary.log'" directory="$Dir" text="'%s;%s;%s'.[$Session, player.age, $LogText]"/>
+        <debug_text text="'[ATF-PROBE-BP] ' + $LogText" filter="error" context="false"/>
+      </actions>
+    </library>
+
+    <library name="SessionStart">
+      <actions>
+        <set_value name="$Session" exact="@$Session + 1"/>
+        <set_value name="$SessionSnaps" exact="0"/>
+        <set_value name="$Busy" exact="false"/>
+        <set_value name="$LogText" exact="'session start; systime=%s'.[player.systemtime.{'%Y-%m-%d %H:%M:%S'}]"/>
+        <include_actions ref="Log"/>
+        <debug_to_file name="'stations.csv'" directory="$Dir" text="'#cols;session;snap;time;station;idcode;owner;godentry;sector;mod_all;mod_operational;mod_construction;mod_wreck;find_modules;find_defencemodules;find_turrets;mod_ymin;mod_ymax;mod_above500;seq_entries;planned_entries;planned_maxstage;hasstages;hasfuturestage;hasbuildstorage;isbuilding;waitres;unitsmax;maxhull'"/>
+        <debug_to_file name="'modules.csv'" directory="$Dir" text="'#cols;session;time;station;godentry;i;module;macro;class;x;y;z;operational;hullpct'"/>
+        <debug_to_file name="'sequence.csv'" directory="$Dir" text="'#cols;session;time;station;godentry;which;i;macro;stage'"/>
+        <reset_cue cue="Snapshot"/>
+      </actions>
+    </library>
+
+    <cue name="Main" version="1">
+      <actions>
+        <set_value name="$Dir" exact="'atf_probe_bastionplan'"/>
+        <set_value name="$Session" exact="0"/>
+        <set_value name="$Snap" exact="0"/>
+        <set_value name="$SessionSnaps" exact="0"/>
+      </actions>
+      <cues>
+
+        <cue name="FirstSession">
+          <actions>
+            <include_actions ref="SessionStart"/>
+          </actions>
+        </cue>
+
+        <cue name="ReloadSession" instantiate="true">
+          <conditions>
+            <event_game_loaded/>
+          </conditions>
+          <actions>
+            <include_actions ref="SessionStart"/>
+          </actions>
+        </cue>
+
+        <!-- One self-resetting cue: a busy run continues every frame (10 stations per frame); otherwise wait for the next snapshot. -->
+        <cue name="Snapshot">
+          <delay exact="if @$Busy then 1ms else if $SessionSnaps == 0 then 30s else if $SessionSnaps le 2 then 10min else 1h"/>
+          <actions>
+            <do_if value="not @$Busy">
+              <set_value name="$SessionSnaps" exact="$SessionSnaps + 1"/>
+              <set_value name="$Snap" exact="$Snap + 1"/>
+              <find_station name="$List" space="player.galaxy" planneddefencestation="true" multiple="true">
+                <match owner="faction.player" negate="true"/>
+              </find_station>
+              <set_value name="$I" exact="1"/>
+              <set_value name="$NAbove" exact="0"/>
+              <set_value name="$NSeq" exact="0"/>
+              <set_value name="$NChanged" exact="0"/>
+              <do_if value="not @$LastMods">
+                <set_value name="$LastMods" exact="table[]" comment="station -> module count at its last snapshot"/>
+              </do_if>
+              <set_value name="$Busy" exact="true"/>
+            </do_if>
+
+            <do_all exact="[10, $List.count - $I + 1].min">
+              <set_value name="$s" exact="$List.{$I}"/>
+              <set_value name="$I" exact="$I + 1"/>
+              <do_if value="$s.exists">
+                <set_value name="$mods" exact="$s.modules.all.list"/>
+                <!-- module and sequence rows: on the first snapshot of a session, and whenever the module count changed -->
+                <set_value name="$changed" exact="@$LastMods.{$s} != null and $LastMods.{$s} != $mods.count"/>
+                <set_value name="$detail" exact="$SessionSnaps == 1 or $changed"/>
+                <do_if value="$changed">
+                  <set_value name="$NChanged" exact="$NChanged + 1"/>
+                  <set_value name="$LogText" exact="'module count of %s %s (%s) changed from %s to %s'.[$s, @$s.idcode, @$s.godentry, $LastMods.{$s}, $mods.count]"/>
+                  <include_actions ref="Log"/>
+                </do_if>
+                <set_value name="$LastMods.{$s}" exact="$mods.count"/>
+                <set_value name="$ymin" exact="0"/>
+                <set_value name="$ymax" exact="0"/>
+                <set_value name="$above" exact="0"/>
+                <do_for_each name="$m" counter="$k" in="$mods">
+                  <set_value name="$y" exact="$m.position.y"/>
+                  <do_if value="$k == 1 or $y lt $ymin">
+                    <set_value name="$ymin" exact="$y"/>
+                  </do_if>
+                  <do_if value="$k == 1 or $y gt $ymax">
+                    <set_value name="$ymax" exact="$y"/>
+                  </do_if>
+                  <do_if value="$y gt 500m">
+                    <set_value name="$above" exact="$above + 1"/>
+                  </do_if>
+                  <do_if value="$detail">
+                    <debug_to_file name="'modules.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, player.age, $s, @$s.godentry, $k, $m, @$m.macro.id, @$m.class, $m.position.x, $y, $m.position.z, $m.isoperational, @$m.hullpercentage]"/>
+                  </do_if>
+                </do_for_each>
+                <do_if value="$above gt 0">
+                  <set_value name="$NAbove" exact="$NAbove + 1"/>
+                </do_if>
+
+                <!-- a separate counting path that does not use the modules property -->
+                <find_object_component name="$fm" object="$s" class="class.module" checkoperational="false" multiple="true"/>
+                <find_object_component name="$fd" object="$s" class="class.defencemodule" checkoperational="false" multiple="true"/>
+                <find_object_component name="$ft" object="$s" class="class.turret" checkoperational="false" multiple="true"/>
+
+                <set_value name="$seq" exact="@$s.constructionsequence"/>
+                <set_value name="$pseq" exact="@$s.plannedconstruction.sequence"/>
+                <set_value name="$maxstage" exact="0"/>
+                <do_if value="@$pseq.count gt 0">
+                  <set_value name="$NSeq" exact="$NSeq + 1"/>
+                  <do_all exact="$pseq.count" counter="$q">
+                    <do_if value="@$pseq.{$q}.stage gt $maxstage">
+                      <set_value name="$maxstage" exact="$pseq.{$q}.stage"/>
+                    </do_if>
+                    <do_if value="$detail">
+                      <debug_to_file name="'sequence.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, player.age, $s, @$s.godentry, 'planned', $q, @$pseq.{$q}.macro.id, @$pseq.{$q}.stage]"/>
+                    </do_if>
+                  </do_all>
+                </do_if>
+                <do_if value="$detail and @$seq.count gt 0">
+                  <do_all exact="$seq.count" counter="$q">
+                    <debug_to_file name="'sequence.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, player.age, $s, @$s.godentry, 'current', $q, @$seq.{$q}.macro.id, @$seq.{$q}.stage]"/>
+                  </do_all>
+                </do_if>
+
+                <set_value name="$bp" exact="@$s.buildstorage.buildprocessor"/>
+                <debug_to_file name="'stations.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $Snap, player.age, $s, @$s.idcode, $s.trueowner.id, @$s.godentry, @$s.sector.macro.id, $s.modules.all.count, $s.modules.operational.count, $s.modules.construction.count, $s.modules.wreck.count, $fm.count, $fd.count, $ft.count, $ymin, $ymax, $above, @$seq.count, @$pseq.count, $maxstage, @$s.hasstagedconstruction, @$s.hasfutureconstructionstage, @$s.buildstorage.exists, @$bp.isbuilding, @$bp.iswaitingforresources, $s.units.maxcount, @$s.maxhull]"/>
+              </do_if>
+            </do_all>
+
+            <do_if value="$I gt $List.count">
+              <set_value name="$LogText" exact="'snapshot %s: %s defence stations; %s have modules more than 500 m above the station origin; %s have a planned construction sequence; %s changed module count since the last snapshot'.[$Snap, $List.count, $NAbove, $NSeq, $NChanged]"/>
+              <include_actions ref="Log"/>
+              <set_value name="$Busy" exact="false"/>
+            </do_if>
+            <reset_cue cue="this"/>
+          </actions>
+        </cue>
+
+      </cues>
+    </cue>
+
+  </cues>
+</mdscript>

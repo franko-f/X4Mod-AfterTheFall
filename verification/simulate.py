@@ -6,18 +6,23 @@ For every XML file in the mod output:
     applied in load order), then
   - diff files: apply every operation, requiring each selector to resolve to
     exactly one node (a selector that matches nothing is the classic silently
-    broken mod);
+    broken mod) - silent="true" ops included; an op whose if="..." condition
+    is false is skipped, as the game does. Attribute edits are supported:
+    <add sel="el" type="@a">v</add>, <replace sel="el/@a">v</replace>,
+    <remove sel="el/@a"/>;
   - plain library files: root-merge, checking for id collisions with vanilla.
 
 Post-patch sanity checks: unique station/product/job/plan/region identifiers
 (only duplicates INTRODUCED by the mod fail - the merged vanilla data already
 contains duplicate demo_/timelines datasets).
 
-Schema validation (xmllint): patched MD scripts against the game's md.xsd.
-md.xsd is large (it includes the ~35k-line common.xsd) and xmllint recompiles it on
-every invocation (about a minute each), so all MD files are validated in ONE xmllint
-call, and passing results are cached by content in verification/cache/md_schema_ok.txt:
-an unchanged MD output costs nothing on the next run.
+Schema validation (xmllint): patched MD scripts against the game's md.xsd, and AI
+scripts against aiscripts.xsd (new aiscript files as shipped, patched vanilla aiscripts
+after patching). Both schemas are large (they include the ~35k-line common.xsd) and
+xmllint recompiles a schema on every invocation (about a minute each), so all files of
+one kind are validated in ONE xmllint call, and passing results are cached by content
+(and schema) in verification/cache/md_schema_ok.txt: an unchanged output costs nothing
+on the next run.
 (diff.xsd itself does not compile under libxml2 - an entity-reference loop -
 so diff files get a structural check instead: root <diff>, only
 add/replace/remove ops, sel present, pos valid. apply_diff enforces this.)
@@ -122,13 +127,40 @@ def xmllint_many(schema, docs):
     return errors
 
 
+# Patched document root tag -> (schema, label, vanilla file of that kind that rides along
+# as the trust check). A schema result only counts when vanilla itself validates: if the
+# trust file fails, the schema (or xmllint) is the problem, not the mod, and the results
+# are reported as a warning instead.
+SCHEMAS = {
+    "mdscript": ("libraries/md.xsd", "MD script", "md/placedobjects.xml"),
+    "aiscript": ("libraries/aiscripts.xsd", "AI script", "aiscripts/order.trade.routine.xml"),
+}
+
+
+def validate_schema(vanilla_dir, kind, docs):
+    """Validate the patched documents of one kind; returns (problems, warnings)."""
+    schema_rel, label, trust_rel = SCHEMAS[kind]
+    schema = os.path.join(vanilla_dir, schema_rel)
+    if not docs or not os.path.exists(schema):
+        return [], []
+    docs = dict(docs)
+    trust = f"vanilla {trust_rel}"
+    with open(os.path.join(vanilla_dir, trust_rel), "rb") as f:
+        docs[trust] = f.read()
+    errors = xmllint_many(schema, docs)
+    if trust in errors:
+        return [], [f"{os.path.basename(schema)} rejects {trust}, so {label} schema results are skipped: {errors[trust]}"]
+    return [f"{relpath}: patched {label} fails {os.path.basename(schema)}: {err}"
+            for relpath, err in sorted(errors.items())], []
+
+
 def simulate(mod_dir, vanilla_dir, dump_dir=None, quiet=False):
     problems = []
     warnings = []
     op_total = 0
-    md_xsd = os.path.join(vanilla_dir, "libraries", "md.xsd")
-
-    md_docs = {}  # relpath -> patched MD bytes, validated together after the loop
+    # root tag -> patched documents of that kind (relpath -> bytes), validated together
+    # after the loop, one xmllint call per schema
+    schema_docs = {kind: {} for kind in SCHEMAS}
 
     for relpath in mod_xml_files(mod_dir):
         mod_path = os.path.join(mod_dir, relpath)
@@ -142,11 +174,13 @@ def simulate(mod_dir, vanilla_dir, dump_dir=None, quiet=False):
                 continue
             ops = sum(1 for op in mod_root if x4xml.is_element(op))
             op_total += ops
-            file_problems = x4xml.apply_diff(doc, mod_root, relpath)
+            stats = {}
+            file_problems = x4xml.apply_diff(doc, mod_root, relpath, stats=stats)
             problems += file_problems
             if not quiet:
                 status = "OK" if not file_problems else f"{len(file_problems)} PROBLEM(S)"
-                print(f"  {relpath}: {ops} ops -> {status}")
+                skipped = f" ({stats['skipped_if']} skipped: if= condition false)" if stats["skipped_if"] else ""
+                print(f"  {relpath}: {ops} ops -> {status}{skipped}")
         else:
             if doc is None:
                 doc = mod_root  # a brand new file the mod introduces
@@ -164,26 +198,18 @@ def simulate(mod_dir, vanilla_dir, dump_dir=None, quiet=False):
         for tag, attr, key in sorted(collect_duplicates(doc) - pre_duplicates):
             problems.append(f"{relpath}: mod introduces duplicate {tag} {attr}={key!r}")
 
-        if doc.tag == "mdscript" and dump_dir is None:
-            md_docs[relpath] = ET.tostring(doc, encoding="utf-8")
+        if doc.tag in schema_docs and dump_dir is None:
+            schema_docs[doc.tag][relpath] = ET.tostring(doc, encoding="utf-8")
 
         if dump_dir is not None:
             out = os.path.join(dump_dir, relpath)
             os.makedirs(os.path.dirname(out), exist_ok=True)
             ET.ElementTree(doc).write(out, encoding="utf-8")
 
-    if md_docs and os.path.exists(md_xsd):
-        # md.xsd validation is advisory unless vanilla itself validates cleanly, so a
-        # vanilla script rides along in the same xmllint call as the trust check.
-        trust = "vanilla md/placedobjects.xml"
-        with open(os.path.join(vanilla_dir, "md", "placedobjects.xml"), "rb") as f:
-            md_docs[trust] = f.read()
-        errors = xmllint_many(md_xsd, md_docs)
-        if trust in errors:
-            warnings.append(f"md.xsd rejects vanilla placedobjects.xml, so MD schema results are skipped: {errors[trust]}")
-        else:
-            for relpath, err in sorted(errors.items()):
-                problems.append(f"{relpath}: patched MD script fails md.xsd: {err}")
+    for kind, docs in schema_docs.items():
+        schema_problems, schema_warnings = validate_schema(vanilla_dir, kind, docs)
+        problems += schema_problems
+        warnings += schema_warnings
 
     return problems, warnings, op_total
 

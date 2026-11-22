@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- After the Fall - economy safety v1 METRICS probe (docs/economy-safety-v1-spec.md section 9).
+     Read-only except the kill switch: sets global.$ATF_Safety.$Enabled false from game age 4:00:00 to 5:00:00.
+     Not shipped. save="0": savegames do not depend on this extension. -->
+<content id="atf_probe_metrics" name="ATF probe: economy safety metrics" author="Franko F" version="100" date="2026-11-22" save="0" enabled="1" sync="false"
+    description="Debug measurement for the After the Fall economy-safety v1 test run. Writes CSV files to the game's logs/atf_probe_metrics folder (needs -scriptlogfiles). Turns the core economy safety off between game age 4:00 and 5:00.">
+  <dependency version="900"/>
+</content>
