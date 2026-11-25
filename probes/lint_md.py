@@ -10,6 +10,7 @@
 
 Usage: lint_md.py FILE.xml [...]   exit code 1 if anything is found.
 """
+import re
 import sys
 import xml.etree.ElementTree as ET
 
@@ -43,6 +44,19 @@ def lint(path):
             if not has_event and not polled:
                 problems.append(f"{name}: sub-cue of delayed cue {parent.get('name')} without an event "
                                 f"condition or polling; it runs before the parent's actions (rule 2)")
+    # rule 3: X4 rejects '@(' ("'@' must be followed by a property lookup") at load; in an aiscript
+    # condition that silently breaks the whole handler. Vanilla's '@(...).prop' form is allowed.
+    for el in root.iter():
+        for attr, val in el.attrib.items():
+            for m in re.finditer(r"@\s*\(", val):
+                close, depth = None, 0
+                for i in range(m.end() - 1, len(val)):
+                    depth += {"(": 1, ")": -1}.get(val[i], 0)
+                    if depth == 0:
+                        close = i
+                        break
+                if close is None or not val[close + 1:close + 2] == ".":
+                    problems.append(f"<{el.tag} {attr}>: '@(' not followed by a property lookup (rule 3): {val[:80]}")
     return problems
 
 

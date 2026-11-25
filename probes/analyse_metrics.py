@@ -85,8 +85,19 @@ def mean(xs):
 
 
 class MReport(Report):
-    """Report whose tables drop trade columns when the run has no trade events."""
+    """Report whose tables drop trade columns when the run has no trade events, or when trades were only
+    counted from part-way through the run (trade_from set; section 12 covers that stretch)."""
     no_trades = False
+    trade_from = None
+
+    def trades_why(self):
+        """Why trade columns are left out, or None if they are not."""
+        if self.trade_from is not None:
+            return (f"trade columns left out of whole-run tables: trades were only counted from game h "
+                    f"{self.trade_from / H:.2f} (see section 12)")
+        if self.no_trades:
+            return "TRADE DATA MISSING (no `event_trade_completed` in this run)"
+        return None
 
     def table(self, head, rows, trade=()):
         if self.no_trades and trade:
@@ -96,8 +107,9 @@ class MReport(Report):
         Report.table(self, head, rows)
 
     def trades_note(self):
-        if self.no_trades:
-            self.p("_Trade columns left out: TRADE DATA MISSING (no `event_trade_completed` in this run)._")
+        why = self.trades_why()
+        if why:
+            self.p(f"_{why[0].upper() + why[1:]}._" if self.trade_from is not None else f"_Trade columns left out: {why}._")
 
 
 # ----------------------------------------------------------------------------------------- loads
@@ -209,6 +221,47 @@ def fleet_dt(fleet):
     times = sorted({(r["session"], t(r)) for r in fleet})
     diffs = [b[1] - a[1] for a, b in zip(times, times[1:]) if a[0] == b[0] and b[1] > a[1]]
     return statistics.median(diffs) if diffs else 600.0
+
+
+def trade_start(fleet):
+    """Game time of the first fleet.csv interval with any trade, or None."""
+    ts = [t(r) for r in fleet if num(r.get("trades"), 0) > 0]
+    return min(ts) if ts else None
+
+
+def late_trades(R, D, P, dt):
+    """Section 12: trades per ship-hour by role and cohort, from the first interval with trades on."""
+    if R.trade_from is None:
+        return
+    R.h(f"12. Trades since the per-sector listeners started (game h {R.trade_from / H:.2f} on)")
+    recovery = lambda x: P.ke <= x < P.ke + H  # noqa: E731  (left out, as in the A/B tables)
+    rows = [r for r in D["fleet"] if t(r) >= R.trade_from and r.get("cohort") in COHORTS and not recovery(t(r))]
+    if not rows:
+        R.p("No fleet rows after the listeners started.")
+        return
+    span = (max(t(r) for r in rows) - R.trade_from + dt) / H
+    agg = collections.defaultdict(lambda: collections.Counter())
+    for r in rows:
+        on = "core on" if truthy(r["atfon"]) else "core off"
+        for k in ("n", "trades", "buys", "sells", "idle"):
+            agg[(r["role"], cohort_group(r["cohort"]), on)][k] += num(r[k], 0)
+    out = []
+    for (role, coh, on), a in sorted(agg.items()):
+        sh = a["n"] * dt / H
+        out.append((role, coh, on, f1(sh), int(a["trades"]), f1(rate(a["trades"], sh), 2), pct(a["idle"], a["n"])))
+    R.p(f"Spans {f1(span, 1)} game hours; the hour after the kill window (recovery) is left out, as in the A/B "
+        "tables. 'core off' = the kill window. Ship-hours from the 10-min fleet samples; trades count both sides "
+        "(a buy and a sell are two).")
+    R.table(["role", "cohort", "core", "ship-hours", "trades", "trades /ship-h", "idle share"], out)
+    st = [r for r in D["stations"] if t(r) >= R.trade_from and not recovery(t(r))]
+    if st:
+        by = collections.defaultdict(lambda: [0, 0])
+        for r in st:
+            by[r["owner"]][0] += 1
+            by[r["owner"]][1] += num(r.get("trades"), 0)
+        R.p("Station trades per 30-min snapshot, per owner (stations with a snapshot after the start):")
+        R.table(["owner", "station snapshots", "trades", "trades /station /30 min"],
+                [(o, n, int(x), f1(x / n, 2)) for o, (n, x) in sorted(by.items(), key=lambda kv: -kv[1][1])])
 
 
 def last_by_key(rows, key=shipkey, tk="time"):
@@ -341,6 +394,10 @@ def ab(R, D, P, dt):
     table([("vanilla", ["vanilla"]), ("safe", list(SAFE))], "**Vanilla vs safe** (core-on time):")
     table([("tier1", ["tier1"]), ("tier2", ["tier2"])], "**Tier 1 vs tier 2 inside safe** (core-on time):")
     R.trades_note()
+    if any(num(r.get("cohoff"), 0) > 0 for r in fleet):
+        R.p("**Cohorts rotate in this run** (fleet.csv `cohoff` > 0): ship-hours, losses and trades per ship-h use "
+            "each sample's cohort and are exact; 'ships', 'median life of lost' and the per-ship trade columns put "
+            "a ship's whole life in one cohort (first seen, or cohort at death) and are only approximate.")
     R.p("Core-on time = before the kill window and from 1 h after it; every column uses only that time. "
         "'ships' and the per-ship trade columns count ships with some core-on time between two of their counter "
         "points (registration, 30-min snapshots, loss) and only the trades made between core-on points; a lost "
@@ -563,6 +620,20 @@ def builders(R, D, P):
                 R.p(f"Builds waiting for wares, {'inside' if ins else 'outside'} own territory: {len(xs)}, build age at "
                     f"last wait median {f1(statistics.median(xs), 2)} h, max {f1(max(xs), 2)} h "
                     f"(F1 starts at 3 h inside / 1.5 h outside and aims to finish by 4 h).")
+        # build progress columns (absent in older logs): module completions = rises of modsbuilt per build
+        done, last_done = collections.Counter(), {}
+        for k, rs in seq.items():
+            mb = [(t(r), num(r.get("modsbuilt"), None)) for r in rs if num(r.get("modsbuilt"), None) is not None]
+            done[k] = sum(1 for (_, a), (_, b) in zip(mb, mb[1:]) if b > a)
+            ups = [tt for (_, a), (tt, b) in zip(mb, mb[1:]) if b > a]
+            if ups:
+                last_done[k] = (ups[-1], t(rs[-1]))
+        if any("modsbuilt" in rs[0] for rs in seq.values()):
+            gaps = [(e - u) / 60.0 for u, e in last_done.values()]
+            R.p(f"Module completions seen (modsbuilt rises between 10-min samples): {sum(done.values())} over "
+                f"{sum(1 for v in done.values() if v)} of {len(seq)} builds; minutes from a build's last completion "
+                f"to its last sample: median {f1(statistics.median(gaps) if gaps else None)}, "
+                f"max {f1(max(gaps) if gaps else None)} (CVs are thought to stay ~60 min after the last work).")
     else:
         R.p("No active build storages recorded.")
     if ev:
@@ -596,7 +667,8 @@ def builders(R, D, P):
             seen.add(r["seed"])
             newcv.append(r)
     deployed = {r["idcode"] for r in cvs if truthy(r["deployed"])}
-    deploying = {r["idcode"] for r in cvs if r["order"] == "DeployToStation"}
+    # target is set for a DeployToStation order, current or queued (older probes: current only)
+    deploying = {r["idcode"] for r in cvs if r["order"] == "DeployToStation" or not isnull(r.get("target"))}
     dead = {r["idcode"] for r in losses if r["role"] == "cv" and combat(r)}
     rows = []
     for r in newcv:
@@ -610,6 +682,45 @@ def builders(R, D, P):
             "activation or birth time). F2 spawns should appear only where the faction had 0 CVs just before:")
         R.table(["game h", "owner", "idcode", "seen by", "faction CVs before", "got DeployToStation", "deployed",
                  "lost"], rows[:60])
+    f2_spawns(R, D)
+
+
+def f2_spawns(R, D):
+    """Each F2 attempt (cvspawns.csv, signalled by the core) followed to its outcome by idcode."""
+    sp = sorted(D["cvspawns"], key=t)
+    if not sp:
+        R.p("F2 attempts (cvspawns.csv): none recorded.")
+        return
+    c = collections.Counter((r["owner"], r["result"]) for r in sp)
+    R.table(["owner", "spawned", "no spawn station", "job refused", "spawn failed"],
+            [(o, c[(o, "spawned")], c[(o, "nostation")], c[(o, "refused")], c[(o, "spawnfailed")])
+             for o in sorted({r["owner"] for r in sp})])
+    cvs, ev, losses = D["cvs"], D["build_events"], D["losses"]
+    rows, n = [], collections.Counter()
+    for r in (r for r in sp if r["result"] == "spawned"):
+        ts, cv, site = t(r), r["idcode"], r["baseidcode"]
+        mine = [x for x in cvs if x["idcode"] == cv and t(x) >= ts]
+        orders = [x for x in mine if x["order"] == "DeployToStation" or not isnull(x.get("target"))]
+        to_site = any(x["targetidcode"] == site for x in orders)
+        dep = [t(x) for x in mine if truthy(x["deployed"])]
+        fin = [t(x) for x in ev if x["event"] == "finished" and x["buildobjectidcode"] == site and t(x) >= ts]
+        lost = [x for x in losses if x["idcode"] == cv and t(x) >= ts]
+        n["spawned"] += 1
+        n["to site"] += to_site
+        n["other site"] += bool(orders) and not to_site
+        n["deployed"] += bool(dep)
+        n["site finished"] += bool(fin)
+        n["lost"] += bool(lost) and combat(lost[0])
+        rows.append((f1(ts / H, 2), r["owner"], cv, r["sitesector"], "yes" if truthy(r["inside"]) else "no",
+                     "yes" if truthy(r["siteflag2"]) else "no", r["jumps"], "yes" if to_site else ("other" if orders else "no"),
+                     f1((dep[0] - ts) / 60.0) if dep else "-", f1((fin[0] - ts) / H, 2) if fin else "-",
+                     (lost[0]["killmethod"] or "lost") if lost else "-"))
+    R.p(f"F2 spawned CVs: {n['spawned']}; ordered to their site {n['to site']}, to another site {n['other site']}; "
+        f"deployed {n['deployed']}; site finished {n['site finished']}; lost in combat {n['lost']}. "
+        "(Outcomes come from the 5-min cvs.csv samples, so a CV that deploys or dies within 5 min of spawning "
+        "may show no order.)")
+    R.table(["game h", "owner", "idcode", "site sector", "site inside", "site flag2", "jumps", "to site",
+             "min to deploy", "h to finish", "lost"], rows[:60])
 
 
 def guards(R, D, P):
@@ -677,7 +788,7 @@ def guards(R, D, P):
     for r in cvs:
         if truthy(r["escorted"]):
             escd["escorted samples"] += 1
-            escd["... deploying outside own territory or to a tier-2 flagged sector"] += (r["order"] == "DeployToStation" and (not truthy(r["targetinside"]) or truthy(r["targetflag2"])))
+            escd["... with a site in a tier-2 flagged sector (the core's escort rule)"] += (not isnull(r.get("target")) and truthy(r["targetflag2"]))
     if escd:
         R.table(["", "samples"], list(escd.items()))
 
@@ -822,7 +933,67 @@ def performance(R, D):
     tr = max(perf, key=lambda r: num(r.get("tradeevents"), 0))
     R.p(f"Trade events seen: {tr['tradeevents']} (tracked ship side {tr['tradetracked']}, untracked ship side "
         f"{tr['tradeuntracked']}, no buyer/seller {tr['tradenull']})"
-        + (" -- TRADE DATA MISSING." if R.no_trades else "."))
+        + (f" -- {R.trades_why()}." if R.trades_why() else "."))
+
+
+def trip_died(r):
+    """A trip that ended in a combat-like death (killmethod / killer as in combat(); removed, timed out
+    and the other non-combat methods do not count)."""
+    return (r.get("outcome", "").startswith("died")
+            and combat({"killmethod": r.get("killmethod"), "killer": r.get("killerowner")}))
+
+
+def escort_effect(R, D):
+    R.h("7b. CV escort effect")
+    trips, cmb, gk, cvs = D["cvtrips"], D["combat"], D["guardkills"], D["cvs"]
+    if not trips and not cmb and not gk:
+        R.p("No cvtrips.csv / combat.csv / guardkills.csv rows (probe older than these metrics, or the listener "
+            "cues are missing in this save — see LISTENER CUES in summary.log).")
+        return
+    if trips:
+        grp = collections.defaultdict(collections.Counter)
+        for r in trips:
+            share = num(r.get("escshare"), -1)
+            g = ("not observed before arrival" if share < 0 else "escorted (>50% of samples)" if share > 0.5
+                 else "partly escorted" if share > 0 else "never escorted")
+            out = r.get("outcome", "?")
+            if out.startswith("died") and not trip_died(r):
+                out = "removed (not combat)"
+            grp[g][out] += 1
+        outs = ["reached", "died_enroute", "died_deployed", "removed (not combat)", "retargeted", "cancelled"]
+        R.p("CV trips by escort share x outcome (a trip is one CV and one target station; escort share = escorted "
+            "5-min samples before deployment; 'not observed before arrival' = no sample before the CV was seen "
+            "deployed, so its escort is unknown). died_* = combat-like deaths only (a killer known or a hit kill "
+            "method); removed / timed out and other non-combat ends are 'removed (not combat)'.")
+        R.table(["escort"] + outs + ["trips", "died %"],
+                [(g, *[c[o] for o in outs], sum(c.values()), f1(100.0 * (c["died_enroute"] + c["died_deployed"]) / max(1, sum(c.values())), 0))
+                 for g, c in sorted(grp.items())])
+        dang = collections.defaultdict(lambda: [0, 0])
+        for r in trips:
+            k = "max danger " + {"0": "none", "1": "flagged (tier 2)",
+                                 "2": "xenon-owned or contested (incl. Kha'ak)"}.get(str(int(num(r.get("maxdanger"), 0))), "?")
+            dang[k][0] += 1
+            dang[k][1] += trip_died(r)
+        R.table(["trip", "count", "died (combat)"], [(k, v[0], v[1]) for k, v in sorted(dang.items())])
+    if cmb:
+        def who(r):
+            if truthy(r.get("escorted")):
+                return "escorted"
+            if r.get("role") != "cv" and truthy(r.get("guardassigned")):
+                return "squad has a CV"
+            return "alone" if r.get("role") == "cv" else "squad free"
+        c = collections.Counter((r.get("role", "?"), who(r)) for r in cmb)
+        R.p("Attacked (<= 1 row per victim per 60 s; for guards 'squad has a CV' is the faction squad's `$hascv`, "
+            "not proof that this guard escorts): " + ", ".join(f"{k[0]} {k[1]} {v}" for k, v in sorted(c.items())) + ".")
+        ao = collections.Counter(r.get("attowner", "?") for r in cmb)
+        R.p("Attackers by owner: " + ", ".join(f"{k} {v}" for k, v in ao.most_common(6)) + ".")
+    if gk:
+        kc = collections.Counter(r.get("victimowner", "?") for r in gk)
+        R.p(f"Guard kills: {len(gk)} (victim owners: " + ", ".join(f"{k} {v}" for k, v in kc.most_common(6)) + ").")
+    nes = collections.Counter(r.get("noescort") for r in cvs if r.get("noescort"))
+    if nes:
+        R.p("CV samples by escort reason (cvs.csv noescort; the core escorts only to tier-2 flagged sites): "
+            + ", ".join(f"{k} {v}" for k, v in nes.most_common()) + ".")
 
 
 def coverage(R):
@@ -834,6 +1005,7 @@ def coverage(R):
         ("Territory and expansion per faction", "section 5"),
         ("F1 inside vs outside, time to CV, completions; F2 at zero CVs and spawned CV reaching its site", "section 6"),
         ("Guards: spawn, assignment, release to patrol, promotion, squad loss and respawn, wing reinforcement; CV survival with/without escort", "section 7"),
+        ("CV escort effect: trips by escort share, attacks, guard kills, why a CV is not escorted", "section 7b"),
         ("Danger-map misses, highway transits, L/XL never crossing danger", "section 8"),
         ("Save/reload keeps state", "section 9"),
         ("Player ships untouched", "section 10 (indirect only)"),
@@ -844,7 +1016,8 @@ def coverage(R):
 TRADE_AB = ("trades /ship-h", "median trades /ship", "p90 trades /ship", "ships with 0 trades")
 
 FILES = ["ships", "ship_snap", "losses", "fleet", "dangerentries", "stations", "territory", "territory_changes",
-         "builds", "build_events", "cvs", "guards", "danger", "danger_flips", "stats", "perf"]
+         "builds", "build_events", "cvs", "cvspawns", "guards", "danger", "danger_flips", "stats", "perf",
+         "cvtrips", "combat", "guardkills"]
 
 
 def main():
@@ -874,20 +1047,33 @@ def main():
         R.no_trades = max(num(r.get("tradeevents"), 0) for r in D["perf"]) == 0
     else:
         R.no_trades = sum(num(r.get("trades"), 0) for r in D["fleet"]) == 0
+    # probe versions before the per-sector listeners counted no trades; a save reloaded with the fixed
+    # probe starts counting part-way through. Then the whole-run tables leave trades out (they would
+    # read the silent hours as zero trades) and section 12 covers the listened time only.
+    tfrom = trade_start(D["fleet"])
+    t0 = min((t(r) for r in D["fleet"]), default=0)
+    R.trade_from = tfrom if (tfrom is not None and tfrom > t0 + H) else None
+    if R.trade_from is not None:
+        R.no_trades = True
     R.p("# ATF economy safety v1: metrics report")
     R.p(f"Source: `{d}`")
-    if R.no_trades:
+    if R.trade_from is not None:
+        R.p("")
+        R.p(f"> **Trades counted only from game h {R.trade_from / H:.2f}** (the save was reloaded with the per-sector "
+            "trade listeners part-way through). Whole-run tables leave trade columns out; see section 12.")
+    elif R.no_trades:
         R.p("")
         R.p("> **" + "!" * 20 + " TRADE DATA MISSING " + "!" * 20 + "**")
-        R.p("> No `event_trade_completed` was seen in this run (perf.csv `tradeevents` stayed 0). Galaxy-wide trade "
-            "listening does not work: every trade column below is left out, not zero. Idle shares, losses and "
+        R.p("> No `event_trade_completed` was seen in this run (perf.csv `tradeevents` stayed 0). Probes before the "
+            "per-sector listeners never counted trades: every trade column below is left out, not zero. Idle shares, losses and "
             "stock levels are unaffected.")
         print("WARNING: TRADE DATA MISSING: no event_trade_completed in this run; trade columns left out",
               file=sys.stderr)
     steps = [lambda: overview(R, D, P, loads, summ), lambda: ab(R, D, P, dt), lambda: boxed_in(R, D, P),
              lambda: kill_switch(R, D, P, dt), lambda: stations_health(R, D), lambda: territory(R, D, P),
-             lambda: builders(R, D, P), lambda: guards(R, D, P), lambda: danger(R, D, P),
-             lambda: reload_check(R, D), lambda: player_ships(R, D, P), lambda: performance(R, D), lambda: coverage(R)]
+             lambda: builders(R, D, P), lambda: guards(R, D, P), lambda: escort_effect(R, D), lambda: danger(R, D, P),
+             lambda: reload_check(R, D), lambda: player_ships(R, D, P), lambda: performance(R, D),
+             lambda: late_trades(R, D, P, dt), lambda: coverage(R)]
     for fn in steps:
         try:
             fn()

@@ -32,10 +32,10 @@ module Economy =
 // Multipliers applied to the vanilla job quotas in jobs.xml.
 module Jobs =
     // Xenon quota multipliers by ship class.
-    let XenonMilitaryXLMultiplier = 2.4 // battleships and carriers
-    let XenonMilitaryLMultiplier = 2.4 // destroyers: of which Xenon should have none in vanilla
-    let XenonMilitarySMMultiplier = 3.5 // S and M military ships
-    let XenonCivilianMultiplier = 5.0 // s & m civilian ships - High number cranks up the Xenon economy. We want them printing ships.
+    let XenonMilitaryXLMultiplier = 2.5 // battleships and carriers
+    let XenonMilitaryLMultiplier = 2.8 // destroyers: Added to Xenon in 9.0
+    let XenonMilitarySMMultiplier = 3.8 // S and M military ships
+    let XenonCivilianMultiplier = 4.6   // s & m civilian ships - High number cranks up the Xenon economy. We want them printing ships.
 
     // Reduce the number of pirates, as they're much more dangerous to the weakened economies.
     let PirateMilitaryMultiplier = 0.4
@@ -226,31 +226,41 @@ module EconomySafety =
     // a sector the locals are holding is not dangerous.
     let Ratio = 1.2
     // Minimum Xenon threat before a sector can be flagged, per safety tier (index 1 = tier 1).
-    // Tier 1 (the cautious half) flags at about one destroyer, tier 2 at about two.
-    let MinThreat = [ 15; 30 ]
+    // Tier 1 (the cautious half) flags at about one destroyer, tier 2 only at a sizeable fleet.
+    let MinThreat = [ 15; 50 ]
 
-    // -- cohorts (seed hashes; no stored state) --
-    // abs(seed) % 97 lt 24 keeps vanilla behaviour: ~25 % of traders and miners stay vanilla as
-    // the control group the metrics probe compares against.
-    let CohortModulus = 97
-    let CohortVanillaBelow = 24
-    // Safe cohort split into two tiers by a second, independent hash: ~half tier 1, half tier 2,
-    // so one run measures both MinThreat values.
-    let TierModulus = 89
-    let TierOneBelow = 45
+    // -- cohorts: every NPC trader and miner sits in one of 100 slots (a percentage) --
+    // slot = (abs(seed) % 100 + offset) % 100. The first VerySafeShipPct slots are 'very safe'
+    // (tier 1, MinThreat.[0]), the next SafeShipPct slots 'safe' (tier 2, MinThreat.[1]); every
+    // other slot is vanilla: the control group the metrics probe compares against.
+    // 40 + 25 = 65 % protected (about two thirds), 35 % vanilla. A sum of 100 or more leaves no
+    // vanilla ships.
+    let VerySafeShipPct = 40
+    let SafeShipPct = 25
+    // The offset (the only stored state) advances by 1 slot every CohortRotationPeriod / 100
+    // seconds, so ships slowly move through the cohorts instead of keeping one for life (vanilla
+    // ships die faster, which would otherwise shrink the control group). Seconds for one full
+    // rotation (36000 = 10 h); each tick moves ~1 % of ships, so changes are small and smooth.
+    // 0 disables rotation.
+    let CohortRotationPeriod = 36000
 
     // -- F1 build-storage trickle (md/atf_builders.xml) --
     // Time between two trickle ticks.
     let TrickleInterval = 900
-    // Build age before the trickle starts. Outside own territory supplies rarely arrive, so it
-    // starts sooner (90 min); inside, vanilla traders get 3 h to do the job themselves.
-    let TrickleStartOutside = 5400
-    let TrickleStartInside = 10800
-    // Build age by which the trickle aims to have delivered everything still missing.
-    let TrickleFinishBy = 14400
-    // A build already past TrickleFinishBy (an old save, or after the kill window) is spread over
-    // at least this many ticks instead of being filled in one go.
-    let TrickleMinTicks = 4
+    // Build age before the trickle starts (outside / inside own territory). Both 8 h.
+    // Vanilla's faction economy removes a requested factory whose construction has not started 15 h
+    // after the request (md/factionlogic_economy.xml, request_factory_build_wait_time in
+    // libraries/parameters.xml), so the trickle aims to finish well before that and leave time for
+    // a construction vessel to arrive.
+    let TrickleStartOutside = 28800
+    let TrickleStartInside = 28800
+    // Build age by which the trickle aims to have delivered everything still missing
+    // (outside / inside own territory). Both 12 h; kept separate so they can be tuned apart.
+    let TrickleFinishByOutside = 43200
+    let TrickleFinishByInside = 43200
+    // After its FinishBy (or after the core was last switched on, e.g. an old save or the end of the
+    // kill window) the rest is delivered over this many ticks: about 1/N of what is needed per tick.
+    let TrickleLateTicks = 8
 
     // -- F2 construction vessel failsafe --
     // Time between two checks for factions left without any CV.
@@ -258,12 +268,26 @@ module EconomySafety =
     // Minimum time between two failsafe CV spawns for one faction, so a CV killed on the way does
     // not turn into a CV stream.
     let CVCooldown = 900
+    // Unsafe build gate: a build station that has cost this many CVs in a row on the way (deaths
+    // while it was the CV's DeployToStation target; a CV deploying there resets the count) stops
+    // being offered to CVs.
+    let CVSiteFailLimit = 3
+    // Block length once the limit is reached, doubling with every further death.
+    let CVSiteBlockBase = 1800
+    // Longest block.
+    let CVSiteBlockMax = 3600
+    // A site's death count is forgotten this long after its last death.
+    let CVSiteFailForget = 21600
 
     // -- B2 builder guards --
     // Time between two assign/release/respawn checks.
     let GuardCheckInterval = 120
     // Minimum time between losing a faction's whole squad (lead and L2 dead) and spawning the next.
     let GuardRespawnCooldown = 1800
+    // Minimum time between two vanilla 'resupply' signals to one faction's squad leader, when the squad
+    // is alive but short of its L2 / M / S wing and not escorting a CV (the leader then flies to a
+    // shipyard and has the missing ships built). 0 = off.
+    let GuardResupplyInterval = 1800
 
     // Factions that are never helped and never filtered: the player, the Xenon and Kha'ak, and
     // the pirates (scaleplate, loanshark, scavenger, buccaneers), who prey on the economy we are

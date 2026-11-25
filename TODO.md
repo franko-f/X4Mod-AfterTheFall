@@ -23,6 +23,20 @@ BUGS:
 * B8 Prefix unprefixed ids. Safe now: loadouts eod_abandoned_ship_loadout_* and gamestart eod_galaxy (update
   placedobjects). Save-breaking, wait for a major version: jobs (terran_destroyer_patrol_l_venus, ...), region
   macros, god station ids (check whether god ids are read after game start).
+* B9 (if testing shows the need) Danger map: count stations in the defence total, and add a MaxThreat.
+  * Today only fight ships count (the player's included); no station does, NPC or player. A sector held by a
+    defence station with few ships can be flagged dangerous.
+  * Station weight: station.threatscore is "by macro or by primary purpose" (defaults.xml: station 2, defence
+    module 3); unverified whether it sums modules. Log it next to dps.turrets.all for a few stations with a
+    probe first; fallback weight = turret dps / an average K's dps x 23.
+  * MaxThreat ~130 (I 35 + 2 K 46 + 10 M 30 + 20 S 20 = 131; I + 2 K alone 81, 4 K 92): xen >= MaxThreat is
+    dangerous whatever the defence. Rule: raw = xenowned or xen >= MaxThreat or (xen >= MinThreat_t and
+    xen > Ratio x def). Add to tuning.fs, dataSafety.fs, the atf_danger ready check, the spec and tests.
+  * Decide whether MaxThreat also overrides "own-faction sectors are always safe" in the filter (one line).
+* Four older frigate jobs in mod_templates/jobs.xml have no `<loadout>`, so they get the default loadout level
+  (parameters.xml `<loadout level="0.5" variation="0.3">`, likely about half-fitted): xenon_frigate_patrol_m_sector_atf_terran_asteroid,
+  _atf_terran_uranus, _hop_holy_vision, _arg_hatikvahs_choice. Vanilla Xenon frigate jobs all set quantity/quality
+  1.0, variation 0.4. Add the same (done 2026-11-24 for atf_xenon_bor_frigate_m_ocean_of_fantasy).
 
 
 * Move the default PlayerHQ location to somewhere safe
@@ -37,6 +51,9 @@ This is stuff I want to clean up during the beta period, prior to final release.
  
 ## Post V1: Optional/Maybe do/other ideas:
 Here's some optional stuff I may add after the initial release
+
+* Xenon offensive balance: only if a long run with 3.1.2 shows the mod too easy (or too hard). How Xenon
+  invasions recruit, what the 10.5 h run measured, and the tuning levers: docs/xenon-balance-notes.md
 
 * Improve compatibility when we don't have DLC installed.
     Move DLC specific stuff in to /extensions/dlc_name (I think this does the trick?)

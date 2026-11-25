@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- After the Fall - economy safety, unsafe build gate (docs/economy-safety-v1-spec.md, CV site gate).
+     A build station whose last $CVSiteFailLimit construction vessels died on the way is refused by
+     NPC construction vessels until global.$ATF_Builders.$CVSiteFails.{station seed}.$until (written by
+     md/atf_builders.xml, CVLost). Placed just before the handler grants the request, after the vanilla
+     checks have passed: a failed check leaves $construction_vessel_response false, i.e. "no" to the
+     build storage, and the next CV in its polling round is asked in turn. The check is false only
+     when the core is on, $CVSiteFailLimit is set (0 or missing = gate off), the site has an entry and
+     it has not expired; every read is guarded with @, so missing state passes. A pass costs one
+     table lookup. Player-owned CVs and player builds are never gated.
+     NOTE: X4 rejects @( ... ) ("'@' must be followed by a property lookup"); a parse error in this check
+     makes every NPC CV refuse every build, so @ is used only directly before property lookups. -->
+<diff>
+  <add sel="/aiscript/interrupts/handler[@comment='Requested for build']/conditions/set_value[@name='event.param2.container.tradenpc.$construction_vessel_response'][@exact='true']" pos="before">
+    <check_value value="this.ship.isplayerowned or event.param2.isplayerowned or not @global.$ATF_Safety.$Enabled or not @global.$ATF_Safety.$CVSiteFailLimit or not (@global.$ATF_Builders.$CVSiteFails.{@event.param2.buildstorage.base.seed}.$until gt player.age)" comment="After the Fall: unsafe build gate (never for player CVs or player builds)"/>
+  </add>
+</diff>

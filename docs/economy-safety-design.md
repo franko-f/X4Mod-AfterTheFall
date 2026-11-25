@@ -26,7 +26,7 @@ Non-goals:
 |---|---|---|
 | Packaging | **One mod** (After the Fall), using only small `add`-only patches (§8) | User decision 2026-11-17 |
 | Steering model | Cohort split: 75 % safe-only, 25 % vanilla | User decision 2026-11-17 |
-| How the cohort is assigned | **Hash of the ship's persistent `seed`**, computed wherever it is needed: `abs(ship.seed) % 97 lt 24` means vanilla cohort. No stored state, no MD cohort script, no existing-save sweep. Jobs are not cloned | Cloning jobs breaks story job swaps, loses ships in existing saves, and is blind to other mods' job edits (§5.1). The hash idea is the user's (2026-11-20) |
+| How the cohort is assigned | **Hash of the ship's persistent `seed`**, computed wherever it is needed: `abs(ship.seed) % 97 lt 24` means vanilla cohort. No stored state, no MD cohort script, no existing-save sweep. Jobs are not cloned | Cloning jobs breaks story job swaps, loses ships in existing saves, and is blind to other mods' job edits (§5.1). The hash idea is the user's (2026-11-20). *(Replaced 2026-11-23 by percent slots, see §10 and [v1 spec §4.1](economy-safety-v1-spec.md).)* |
 | Danger detection | Ship presence (threat score) plus ownership, from a throttled sweep. No distress-call trigger in v1 | Xenon fleets roam sectors they do not own; attacks are too frequent to react to and do not by themselves mean danger (§4.1) |
 | Build-storage supply | **Always trickle** wares into NPC non-Xenon build storages | User decision 2026-11-20 (§6.1) |
 | Builder protection | **Dedicated builder-guard group per faction** (new jobs), used only for builds outside safe space, invisible to faction logic | User proposal 2026-11-20 (§6.4) |
@@ -205,6 +205,7 @@ The 75/25 split is kept. What was rejected earlier is splitting it by *cloning j
 **Assignment by hash** (the user's idea).
 - Every component has a persistent `seed` (`scriptproperties.xml:48`, type `largeint`). Vanilla already derives stable per-object choices from it: `abs(event.object.seed) % 29` in `md/conversations.xml:351`, with the comment "modulo odd number to prevent hidden dependencies between pseudo-random values".
 - The filter script computes the cohort on the spot: `abs(this.ship.seed) % 97 lt 24` (≈ 24.7 %) means vanilla cohort; everything else is safe-only. Using an odd prime modulus keeps us uncorrelated with vanilla's and other mods' `% 2/3/4` uses.
+- *(Replaced 2026-11-23: the `% 97 lt 24` vanilla hash and the separate `% 89 lt 45` tier hash became percent slots, `(abs(seed) % 100 + offset) % 100`: `VerySafeShipPct` 40 / `SafeShipPct` 25, the rest (35 %) vanilla, with the offset rotating over 10 h. See [v1 spec §4.1](economy-safety-v1-spec.md).)*
 - Benefits over a stored roll:
   - no MD cohort script and no `event_job_ship_activated` listener;
   - no existing-save sweep: every ship already has a seed;
@@ -616,7 +617,7 @@ Tick items here as they land. Nothing is implemented yet.
 | `ClearTime` | 10 min | hysteresis before a sector becomes safe again |
 | `SweepPerTick` | 1 sector | danger-map throttle: sectors scanned per frame |
 | `SweepInterval` | 3 min | time between full danger-map passes |
-| `CohortModulus` / `VanillaBelow` | 97 / 24 | `abs(seed) % 97 lt 24` → vanilla cohort (≈ 25 %) |
+| `CohortModulus` / `VanillaBelow` | 97 / 24 | `abs(seed) % 97 lt 24` → vanilla cohort (≈ 25 %). **Replaced 2026-11-23** by `VerySafeShipPct` 40 / `SafeShipPct` 25 (rest, 35 %, vanilla) on a `% 100` slot rotating over 10 h (`CohortRotationPeriod`); see [v1 spec §4.1](economy-safety-v1-spec.md) |
 | `RescanCooldown` | 2 min | only if the optional distress rescan is added (§4.1) |
 | `TrickleInterval` | 15 min | F1 sweep for economy builds |
 | `TrickleDuration` | 4 h | time for the trickle alone to complete an economy build |
@@ -663,7 +664,7 @@ All probes are built (`probes/`, 2026-11-21). Run instructions and how to read e
 - **1, 10, 12** and the later samples of 3, 6 and 8 recorded nothing, because of two probe bugs (now fixed).
 
 **Second run (2026-11-21, new game, about 34 game minutes, all three probe mods).**
-- **1:** `abs(seed) % 97` is uniform (chi-square 99.3, df 96). Per-faction shares range widely only for factions with few ships (Hatikvah 0 of 4). The seed hash stays.
+- **1:** `abs(seed) % 97` is uniform (chi-square 99.3, df 96). Per-faction shares range widely only for factions with few ships (Hatikvah 0 of 4). The seed hash stays. *(Replaced 2026-11-23 by percent slots, see §10 and [v1 spec §4.1](economy-safety-v1-spec.md).)*
 - **2b:** every path element maps to a sector. 130 of 590 paths cross more sectors than `gatedistance + 1` (superhighways); `uselocalhighways` changed the route for 6 of 295 pairs.
 - **3:** no requested CV expired in 30 minutes; one deployed at a site.
 - **6:** after the full fill the build stopped waiting for resources and requested a CV. A Free Families CV accepted the Split site 2 minutes later and deployed within 10 minutes.

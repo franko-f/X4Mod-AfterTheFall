@@ -6,7 +6,8 @@
     $xen       sum of threatscore of Xenon/Kha'ak fight ships (S-XL, no mass traffic, no units)
     $def       same for fight ships whose true owner is hostile to Xenon
     $xenowned  sector owned by Xenon/Kha'ak or contested by Xenon (ship scan skipped, $xen/$def = 0)
-    $flag      [tier1, tier2]  danger flags read by aiscripts/atf.lib.filter.sectors
+    $flag      [tier1, tier2]  danger flags read by aiscripts/atf.lib.filter.sectors; tier 2 also by
+                               md/atf_builders.xml (CV / guard spawn station, escort eligibility)
     $safescans [t1, t2]        consecutive safe scans while the tier flag is on (0 while off)
     $scanned   player.age of the last scan ]
 
@@ -18,6 +19,7 @@
   A flag turns on at once and off after $ClearScans consecutive safe scans (spec 11).
   global.$ATF_Safety.$DangerVersion is incremented ONCE at the end of a pass (or when a pass is
   aborted) if any flag changed during it (route cache key).
+  The same file holds the cohort-rotation ticker (global.$ATF_Safety.$CohortOffset).
 -->
 <mdscript name="ATF_Danger" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
   <cues>
@@ -168,6 +170,22 @@
         </cue>
 
       </cues>
+    </cue>
+
+    <!-- Cohort rotation (spec 4.1): global.$ATF_Safety.$CohortOffset (state, not a tunable; missing
+         = 0, so old saves behave as before until the first tick) advances by 1 every
+         $CohortRotationPeriod / 100 (one slot of the 100, at least 1 s), i.e. one full turn per period.
+         A period of 0, a negative one or a missing one is off: the cue then polls every minute. While the
+         kill switch is off (the filter is off then anyway) the offset does not advance, and the cue keeps
+         polling every period / 100. A root cue, so it also starts in saves made before it existed. -->
+    <cue name="ATF_CohortRotate">
+      <delay exact="if @global.$ATF_Safety.$CohortRotationPeriod gt 0s then [global.$ATF_Safety.$CohortRotationPeriod / 100, 1s].max else 60s"/>
+      <actions>
+        <do_if value="@global.$ATF_Safety.$Enabled and @global.$ATF_Safety.$CohortRotationPeriod gt 0s">
+          <set_value name="global.$ATF_Safety.$CohortOffset" exact="(@global.$ATF_Safety.$CohortOffset + 1) % 100"/>
+        </do_if>
+        <reset_cue cue="this"/>
+      </actions>
     </cue>
   </cues>
 </mdscript>

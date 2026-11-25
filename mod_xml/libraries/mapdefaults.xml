@@ -8,4 +8,15 @@
   <remove sel="/defaults/dataset[@macro='Cluster_101_Sector001_macro']/properties/access" />
   <!-- mercury - switch to inner core, to give at least one innercore: Otherwise scripts break -->
   <replace sel="/defaults/dataset[@macro='Cluster_106_Sector001_macro']/properties/access"><access licence="innercore_access" /></replace>
+  <!-- Boron DLC: every Boron cluster dataset has <area extensionexclusivejobs="true"> ("exclusive for job definitions of
+       its own extension, affecting potential spawn location", libraries.xsd ~2561), so jobs not defined by ego_dlc_boron
+       never spawn there, whatever their matchextension says. Cleared only on the Xenon-held clusters that carry the
+       mod's Xenon jobs and wharfs (Barren Shores, Great Reef, Ocean of Fantasy, Menelaus' Oasis); Boron's own space
+       (606, 607) and the other Boron clusters stay exclusive. silent="true": no error when the attribute is already gone,
+       e.g. VRO removes it from all nine Boron clusters (in either load order the result is the same: not exclusive),
+       or without the Boron DLC. replace, not remove, so a VRO remove applied after ours still finds the attribute. -->
+  <replace sel="/defaults/dataset[@macro='Cluster_602_macro']/properties/area/@extensionexclusivejobs" silent="true">false</replace>
+  <replace sel="/defaults/dataset[@macro='Cluster_603_macro']/properties/area/@extensionexclusivejobs" silent="true">false</replace>
+  <replace sel="/defaults/dataset[@macro='Cluster_604_macro']/properties/area/@extensionexclusivejobs" silent="true">false</replace>
+  <replace sel="/defaults/dataset[@macro='Cluster_609_macro']/properties/area/@extensionexclusivejobs" silent="true">false</replace>
 </diff>

@@ -26,7 +26,7 @@ open X4.Tuning.Resources
 let neutralClusters = [
     // Some good starting sectors for players
     "Cluster_01_macro"      // Grand Exchange, 3 sectors
-    "Cluster_27_macro"      // Eighteen Billion
+    "Cluster_02_macro"      // Eighteen Billion (Cluster_27 is The Void, a core ANT sector)
     "Cluster_46_macro"      // Morningstar IV
 
     "Cluster_116_macro"     // Oort Cloud
@@ -91,15 +91,28 @@ let newXenonStations = [
 
     // Ore belt - moved from Sanctum Verge (cluster 722)
     XenonShipyard("sector", "Cluster_720_sector001_macro")
+    XenonWharf("sector", "Cluster_720_sector001_macro")
     XenonSolarStation("sector", "Cluster_720_sector001_macro")
 
     // Same for TEL/Hewa
     XenonWharf("sector", "Cluster_42_sector001_macro") // Hewas Twin 3
     XenonSolarStation("sector", "Cluster_42_sector001_macro") // Hewas Twin 3
 
-    XenonSolarStation("sector", "Cluster_39_sector001_macro") // Memory of Profit X
+    // Memory of Profit X - takes over the shipyard and wharf Eighteen Billion had before it became neutral
+    XenonShipyard("sector", "Cluster_39_sector001_macro")
+    XenonWharf("sector", "Cluster_39_sector001_macro")
+    XenonSolarStation("sector", "Cluster_39_sector001_macro")
+
     XenonSolarStation("sector", "Cluster_23_sector001_macro") // Sacred Relic
     XenonSolarStation("sector", "Cluster_602_sector001_macro") // Barren Shores
+    // The Boron wharfs in Great Reef and Menelaus' Oasis stalled on energy cells. The product quota
+    // (sector 2) gives two solar stations per sector from a single entry (ids would collide otherwise).
+    XenonSolarStation("sector", "Cluster_603_sector001_macro") // Great Reef
+    XenonSolarStation("sector", "Cluster_609_sector001_macro") // Menelaus' Oasis
+    // Wharfs with no solar within the energy traders' 2-jump range (10 h save): the Xenon wharf replacing the
+    // Antigone equipment dock (Cluster_41) and the Terran logistics dock (Cluster_110). Each entry yields 2 solars.
+    XenonSolarStation("sector", "Cluster_41_sector001_macro")
+    XenonSolarStation("sector", "Cluster_110_sector001_macro")
 ]
 
 

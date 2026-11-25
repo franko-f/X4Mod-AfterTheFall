@@ -499,7 +499,7 @@ let ``the init MD guards every faction lookup and uses ClearScans`` () =
     Assert.Contains("ClearScans", keys)
     Assert.DoesNotContain("ClearTime", keys)
     Assert.Contains("GuardRespawnCooldown", keys)
-    Assert.Contains("TrickleMinTicks", keys)
+    Assert.Contains("TrickleLateTicks", keys)
     Assert.Contains("global.$ATF_Safety.$ClearScans", text)
     Assert.DoesNotContain("ClearTime", text)
 

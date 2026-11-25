@@ -28,8 +28,18 @@
     territory.csv      every 30 min per faction: sectors, stations, defence stations  ~60
     territory_changes.csv  every sector true-owner change                            a few
     builds.csv         every 10 min per ACTIVE NPC build storage                      ~300
+                       (last cols: modsbuilt modscon seqcount stage stages curmod elapsedstep steptime
+                        elapsedtotal totaltime slotwares slotunits = build progress)
     build_events.csv   build started / finished / cancelled at NPC build storages     tens
     cvs.csv            every 5 min per CV: order, target, deployed, escorted          ~600-1200
+                       (last cols: tgtmodsbuilt tgtmodscon cvwork = target station build progress;
+                        then cvhull cvshield escdistkm escortrole cvorderage noescort = escort effect)
+    cvtrips.csv        one row per CV trip (seed + target station) when it ends:        ~5-20
+                       reached / died_enroute / died_deployed / retargeted / cancelled
+                       (DeployToStation order current or queued; a new target after deployment = reached)
+    combat.csv         a tracked CV or guard ship attacked, <= 1 row / victim / 60 s    tens to hundreds
+    guardkills.csv     a guard ship killed a ship or station (event_object_killed_object) tens
+    cvspawns.csv       one row per F2 failsafe attempt (signal md.ATF_Builders.CVSpawnLog) a few
     guards.csv         every 5 min per faction: CV counts, guard squad state          ~250
     danger.csv         every 3 min: flagged sector counts, flips, scan ages           20
     danger_flips.csv   one row per danger flag change                                 tens
@@ -41,7 +51,12 @@
   carries idcode and seed; the analyser matches ships across sessions by idcode + job + class.
 
   Cohort (spec 4.1/4.2, read from global.$ATF_Safety with the spec defaults as fallback):
-    abs(seed) % 97 lt 24 -> vanilla; else abs(seed) % 89 lt 45 -> tier1 else tier2.
+    slot = (abs(seed) % 100 + offset) % 100: slot lt VerySafeShipPct -> tier1 ('very safe'), else
+    slot lt VerySafeShipPct + SafeShipPct -> tier2 ('safe'), else vanilla. Tier rotates with the slot.
+    offset = global.$ATF_Safety.$CohortOffset (rotates; 0 when missing, e.g. core not installed).
+    The cohort is recomputed from the current offset wherever a row is written or a counter bumped
+    (library CurCohort), so every row carries the cohort at that moment, losses at time of death.
+    fleet.csv has a trailing cohoff column with the offset of the row.
     A trade/mine ship whose commander is a build storage is 'na' (the filter passes it through).
   Role: trader / miner / cv / guard_lead / guard_l2 / guard_m / guard_s (guard jobs from global.$ATF_Safety.$GuardJobs).
   Idle state (fleet.csv) per sample: trade = has a trade order; collect = MiningCollect order;
@@ -86,6 +101,24 @@
       </actions>
     </library>
 
+    <!-- in: $cc_e (a $Info record). Refreshes its $tier / $ci / $key from the core's current
+         $CohortOffset (spec 4.1): slot = ($m + offset) % 100, $m = abs(seed) % 100. Traders/miners
+         only; a build-storage ship keeps ci 3 ('na', tier still refreshed). A record without $m
+         (older probe save; SessionStart back-fills it) is left alone. Needs $VSP, $SP from ReadConfig. -->
+    <library name="CurCohort">
+      <actions>
+        <do_if value="$cc_e.$ri le 2 and $cc_e.$m?">
+          <set_value name="$cc_slot" exact="($cc_e.$m + @global.$ATF_Safety.$CohortOffset) % 100"/>
+          <set_value name="$cc_e.$tier" exact="if $cc_slot lt $VSP then 1 else 2"/>
+          <do_if value="$cc_e.$ci != 3">
+            <set_value name="$cc_e.$ci" exact="if $cc_slot ge $VSP + $SP then 0 else $cc_e.$tier"/>
+          </do_if>
+          <remove_value name="$cc_slot"/>
+          <set_value name="$cc_e.$key" exact="$cc_e.$ri * 10 + $cc_e.$ci"/>
+        </do_if>
+      </actions>
+    </library>
+
     <!-- in: $ag_f (faction), $ag_k (key = role*10 + cohort), $ag_i (counter index). Lazy init.
          Counters: 1 n, 2 trade, 3 collect, 4 idle, 5 other, 6 noorder, 7 docked, 8 idlemoving,
                    9 trades, 10 buys, 11 sells, 12 exch, 13 losses, 14 dangerentries, 15 births -->
@@ -107,10 +140,8 @@
     <library name="ReadConfig">
       <actions>
         <set_value name="$cfg" exact="@global.$ATF_Safety"/>
-        <set_value name="$CM" exact="if @$cfg.$CohortModulus then $cfg.$CohortModulus else 97"/>
-        <set_value name="$CVB" exact="if @$cfg.$CohortVanillaBelow then $cfg.$CohortVanillaBelow else 24"/>
-        <set_value name="$TM" exact="if @$cfg.$TierModulus then $cfg.$TierModulus else 89"/>
-        <set_value name="$T1" exact="if @$cfg.$TierOneBelow then $cfg.$TierOneBelow else 45"/>
+        <set_value name="$VSP" exact="if $cfg.$VerySafeShipPct? then $cfg.$VerySafeShipPct else 40"/>
+        <set_value name="$SP" exact="if $cfg.$SafeShipPct? then $cfg.$SafeShipPct else 25"/>
         <set_value name="$Excl" exact="[faction.player, faction.xenon, faction.khaak, faction.scaleplate, faction.loanshark, faction.scavenger, faction.buccaneers]"/>
         <do_if value="@$cfg.$ExcludedFactions.count">
           <do_for_each name="$rc_f" in="$cfg.$ExcludedFactions">
@@ -168,14 +199,14 @@
             <set_value name="$rg_role" exact="$GuardRoles.{$GuardJobs.indexof.{$rg.job}}"/>
           </do_elseif>
           <do_if value="$rg_ri">
-            <set_value name="$rg_m97" exact="abs($rg_k) % $CM"/>
-            <set_value name="$rg_tier" exact="0"/>
-            <set_value name="$rg_ci" exact="3"/>
-            <do_if value="$rg_ri le 2">
-              <set_value name="$rg_tier" exact="if abs($rg_k) % $TM lt $T1 then 1 else 2"/>
-              <set_value name="$rg_ci" exact="if @$rg.commander.isclass.buildstorage then 3 else if $rg_m97 lt $CVB then 0 else $rg_tier"/>
-            </do_if>
-            <set_value name="$Info.{$rg_k}" exact="table[$s = $rg, $id = $rg.idcode, $own = $rg.trueowner, $role = $rg_role, $ri = $rg_ri, $ci = $rg_ci, $tier = $rg_tier, $key = $rg_ri * 10 + $rg_ci, $cls = $rg.class, $mac = $rg.macro.id, $job = (if @$rg.job then $rg.job else 'none'), $born = player.age - $rg.age, $tr = 0, $buy = 0, $sell = 0, $ex = 0, $ns = 0, $ni = 0, $esc = false, $escby = 'none', $escn = 0, $cvs = 0, $dep = false]"/>
+            <set_value name="$rg_seed100" exact="abs($rg_k) % 100"/>
+            <!-- cohort 3 ('na') for non-movers and build-storage ships; CurCohort sets tier / cohort / key of the rest -->
+            <set_value name="$rg_ci" exact="if $rg_ri le 2 and not @$rg.commander.isclass.buildstorage then 0 else 3"/>
+            <set_value name="$Info.{$rg_k}" exact="table[$s = $rg, $id = $rg.idcode, $own = $rg.trueowner, $role = $rg_role, $ri = $rg_ri, $ci = $rg_ci, $m = $rg_seed100, $tier = 0, $key = $rg_ri * 10 + $rg_ci, $cls = $rg.class, $mac = $rg.macro.id, $job = (if @$rg.job then $rg.job else 'none'), $born = player.age - $rg.age, $tr = 0, $buy = 0, $sell = 0, $ex = 0, $ns = 0, $ni = 0, $esc = false, $escby = 'none', $escn = 0, $cvs = 0, $dep = false]"/>
+            <set_value name="$cc_e" exact="$Info.{$rg_k}"/>
+            <include_actions ref="CurCohort"/>
+            <set_value name="$rg_ci" exact="$cc_e.$ci"/>
+            <set_value name="$rg_tier" exact="$cc_e.$tier"/>
             <add_to_group groupname="$Tracked" object="$rg"/>
             <do_if value="$rg_ri le 2">
               <add_to_group groupname="$Movers" object="$rg"/>
@@ -187,13 +218,15 @@
               <add_to_group groupname="$Guards" object="$rg"/>
             </do_else>
             <set_value name="$Registered" exact="$Registered + 1"/>
-            <debug_to_file name="'ships.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, player.age, $rg_src, $rg_k, $rg.idcode, $rg, $rg.trueowner.id, $rg_role, $CohNames.{$rg_ci + 1}, $rg_tier, $rg_m97, $rg.class, $rg.macro.id, @$rg.job, if @$rg.commander then $rg.commander.class else 'none', player.age - $rg.age, @$rg.sector.macro.id, @$rg.sector.owner.id]"/>
+            <debug_to_file name="'ships.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, player.age, $rg_src, $rg_k, $rg.idcode, $rg, $rg.trueowner.id, $rg_role, $CohNames.{$rg_ci + 1}, $rg_tier, $rg_seed100, $rg.class, $rg.macro.id, @$rg.job, if @$rg.commander then $rg.commander.class else 'none', player.age - $rg.age, @$rg.sector.macro.id, @$rg.sector.owner.id]"/>
             <do_if value="$rg_src == 'activated'">
               <set_value name="$ag_f" exact="$rg.trueowner"/>
               <set_value name="$ag_k" exact="$rg_ri * 10 + $rg_ci"/>
               <set_value name="$ag_i" exact="15"/>
               <include_actions ref="AggInc"/>
             </do_if>
+            <remove_value name="$rg_seed100"/>
+            <remove_value name="$rg_tier"/>
           </do_if>
         </do_if>
       </actions>
@@ -217,6 +250,8 @@
               <set_value name="$ts_e.$ex" exact="$ts_e.$ex + 1"/>
             </do_if>
             <set_value name="$ag_f" exact="$ts_e.$own"/>
+            <set_value name="$cc_e" exact="$ts_e"/>
+            <include_actions ref="CurCohort"/>
             <set_value name="$ag_k" exact="$ts_e.$key"/>
             <set_value name="$TrTracked" exact="$TrTracked + 1"/>
             <remove_value name="$ts_e"/>
@@ -258,16 +293,126 @@
       </actions>
     </library>
 
+    <!-- one completed trade (from a per-sector SectorTradeDone listener) -->
+    <library name="TradeEvent">
+      <actions>
+        <set_value name="$TrEv" exact="$TrEv + 1"/>
+        <set_value name="$tb" exact="if @event.param2.buyer then event.param2.buyer else @event.param.buyer"/>
+        <set_value name="$tsl" exact="if @event.param2.seller then event.param2.seller else @event.param.seller"/>
+        <do_if value="not $tb and not $tsl">
+          <set_value name="$TrNull" exact="$TrNull + 1"/>
+        </do_if>
+        <set_value name="$ts_ex" exact="@event.param2.iswareexchange or @event.param.iswareexchange"/>
+        <set_value name="$ts_amt" exact="if @event.param2.amount then event.param2.amount else 0"/>
+        <set_value name="$ts_x" exact="$tb"/>
+        <set_value name="$ts_side" exact="1"/>
+        <include_actions ref="TradeSide"/>
+        <set_value name="$ts_x" exact="$tsl"/>
+        <set_value name="$ts_side" exact="2"/>
+        <include_actions ref="TradeSide"/>
+        <remove_value name="$tb"/>
+        <remove_value name="$tsl"/>
+        <remove_value name="$ts_x"/>
+      </actions>
+    </library>
+
+    <!-- signals TradeSector for every sector that has no trade listener yet -->
+    <library name="TradeArm">
+      <actions>
+        <do_if value="not $TradeListen?">
+          <set_value name="$TradeListen" exact="table[]"/>
+        </do_if>
+        <find_sector name="$ta_list" space="player.galaxy" multiple="true"/>
+        <set_value name="$ta_new" exact="0"/>
+        <do_for_each name="$ta_s" in="$ta_list">
+          <do_if value="not $TradeListen.{$ta_s}?">
+            <signal_cue_instantly cue="TradeSector" param="$ta_s"/>
+            <set_value name="$ta_new" exact="$ta_new + 1"/>
+          </do_if>
+        </do_for_each>
+        <do_if value="$ta_new gt 0">
+          <set_value name="$LogText" exact="'TRADE LISTENERS: armed %s sectors now, %s with a listener of %s sectors'.[$ta_new, $TradeListen.keys.count, $ta_list.count]"/>
+          <include_actions ref="Log"/>
+        </do_if>
+        <remove_value name="$ta_list"/>
+        <remove_value name="$ta_s"/>
+        <remove_value name="$ta_new"/>
+      </actions>
+    </library>
+
+    <!-- in: $tc_k (CV seed), $tc_out (outcome), $tc_sec (sector at the end or null), $tc_kill (killer owner id), $tc_km (kill method).
+         Writes the cvtrips.csv row for the open trip of that CV and drops the record. -->
+    <library name="TripClose">
+      <actions>
+        <do_if value="$Trips.{$tc_k}?">
+          <set_value name="$tc_t" exact="$Trips.{$tc_k}"/>
+          <debug_to_file name="'cvtrips.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, player.age, if @global.$ATF_Safety.$Enabled then 1 else 0, $tc_out, $tc_k, $tc_t.$id, $tc_t.$own, $tc_t.$tgt, $tc_t.$tgtid, $tc_t.$tgtmac, $tc_t.$tgtown, $tc_t.$tgtsec, $tc_t.$tgtsecown, $tc_t.$tgtin, $tc_t.$tgtf2, $tc_t.$start, player.age - $tc_t.$start, $tc_t.$n, $tc_t.$en, if $tc_t.$n gt 0 then (1.0 * $tc_t.$en) / $tc_t.$n else -1, $tc_t.$first, $tc_t.$maxd, $tc_t.$secs, $tc_t.$dsecs, $tc_t.$depat, @$tc_sec.macro.id, @$tc_sec.owner.id, $tc_kill, $tc_km]"/>
+          <remove_value name="$Trips.{$tc_k}"/>
+          <remove_value name="$tc_t"/>
+        </do_if>
+      </actions>
+    </library>
+
+    <!-- in: $cb_obj (victim), $cb_att (attacker), $cb_km (kill method). One combat.csv row per victim per 60 s. -->
+    <library name="CombatLog">
+      <actions>
+        <set_value name="$cbk" exact="@$cb_obj.seed"/>
+        <do_if value="$cbk and $Info.{$cbk}?">
+          <set_value name="$cbok" exact="true"/>
+          <do_if value="$CombatLast.{$cbk}?">
+            <set_value name="$cbok" exact="player.age ge $CombatLast.{$cbk} + 60s"/>
+          </do_if>
+          <do_if value="$cbok">
+            <set_value name="$CombatLast.{$cbk}" exact="player.age"/>
+            <set_value name="$cbe" exact="$Info.{$cbk}"/>
+            <debug_to_file name="'combat.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, player.age, if @global.$ATF_Safety.$Enabled then 1 else 0, $cbe.$role, $cbk, $cbe.$id, $cbe.$own.id, @$cb_obj.sector.macro.id, @$cb_obj.sector.owner.id, @$cb_att.class, @$cb_att.trueowner.id, @$cb_att.macro.id, @$cb_att.idcode, $cb_km, @$cb_obj.hullpercentage, @$cb_obj.shieldpercentage, if $cbe.$ri == 3 then @$cbe.$esc else 0, @$cb_obj.subordinates.count, if $cbe.$ri == 4 then @global.$ATF_Guards.{$cbe.$own}.$hascv else 0]"/>
+            <remove_value name="$cbe"/>
+          </do_if>
+          <remove_value name="$cbok"/>
+        </do_if>
+        <remove_value name="$cbk"/>
+      </actions>
+    </library>
+
     <library name="SessionStart">
       <actions>
         <set_value name="$Session" exact="@$Session + 1"/>
         <set_value name="$LoadId" exact="'%s-s%s'.[player.systemtime.{'%Y%m%d-%H%M%S'}, $Session]" comment="unique per load (the session number repeats when a save is loaded twice)"/>
+        <do_if value="not $Trips?">
+          <set_value name="$Trips" exact="table[]" comment="CV seed -> open trip record (created lazily: Main only runs once per save)"/>
+        </do_if>
+        <do_if value="not $CombatLast?">
+          <set_value name="$CombatLast" exact="table[]" comment="victim seed -> time of its last combat.csv row"/>
+        </do_if>
+        <do_if value="not $GKills?">
+          <set_value name="$GKills" exact="table[]" comment="killer guard seed -> kills so far"/>
+        </do_if>
         <set_value name="$TrEvLoad0" exact="$TrEv" comment="trade events at this load; FleetPass checks the count after its first pass"/>
         <set_value name="$TrCheckDone" exact="false"/>
         <include_actions ref="Tunables"/>
         <include_actions ref="ReadConfig"/>
         <set_value name="$LogText" exact="'session start; systime=%s; core table present=%s; Enabled=%s; kill window %ss..%ss; guard jobs known=%s; excluded=%s; tracked ships=%s'.[player.systemtime.{'%Y-%m-%d %H:%M:%S'}, global.$ATF_Safety?, @global.$ATF_Safety.$Enabled, $KillStart, $KillEnd, $GuardJobs.count, $Excl.count, $Tracked.count]"/>
         <include_actions ref="Log"/>
+        <!-- Self-test: listener cues added after a save was made only work if the engine created them
+             on load ('waiting' = listening; null = missing in this save). TradeSetup is a one-shot
+             (10 s after Main): 'complete' once it ran, 'waiting' only in its first 10 s. -->
+        <set_value name="$LogText" exact="'LISTENER CUES: TradeSetup=%s TradeSector=%s CVSpawnLogged=%s CVAttacked=%s GuardAttacked=%s GuardKill=%s CVSector=%s'.[@TradeSetup.state, @TradeSector.state, @CVSpawnLogged.state, @CVAttacked.state, @GuardAttacked.state, @GuardKill.state, @CVSector.state]"/>
+        <include_actions ref="Log"/>
+        <!-- ship records from probe saves before the cohort slot was stored lack $m (CurCohort skips those) -->
+        <set_value name="$ss_n" exact="0"/>
+        <do_for_each name="$ss_k" valuename="$ss_e" in="$Info">
+          <do_if value="not $ss_e.$m?">
+            <set_value name="$Info.{$ss_k}.$m" exact="abs($ss_k) % 100"/>
+            <set_value name="$ss_n" exact="$ss_n + 1"/>
+          </do_if>
+        </do_for_each>
+        <do_if value="$ss_n gt 0">
+          <set_value name="$LogText" exact="'COHORT SLOT: back-filled $m = abs(seed) mod 100 on %s ship records from an older probe save'.[$ss_n]"/>
+          <include_actions ref="Log"/>
+        </do_if>
+        <remove_value name="$ss_n"/>
+        <remove_value name="$ss_k"/>
+        <remove_value name="$ss_e"/>
         <do_if value="player.age ge $KillStart and player.age lt $KillEnd">
           <set_value name="$LogText" exact="'session started INSIDE the kill window (Enabled=%s); KillSwitch re-applies false within 10 s'.[@global.$ATF_Safety.$Enabled]"/>
           <include_actions ref="Log"/>
@@ -276,17 +421,21 @@
           <set_value name="$LogText" exact="'WARNING: game age %s is past the kill window end (%ss) and this probe never ran the kill switch in this save: no kill-window data (Enabled=%s; KillSwitch sets it back to true within 10 s if it is false)'.[player.age, $KillEnd, @global.$ATF_Safety.$Enabled]"/>
           <include_actions ref="Log"/>
         </do_elseif>
-        <debug_to_file name="'ships.csv'" directory="$Dir" text="'#cols;session;load;time;src;seed;idcode;ship;owner;role;cohort;tier;mod97;class;macro;job;commanderclass;born;sector;sectorowner'"/>
+        <debug_to_file name="'ships.csv'" directory="$Dir" text="'#cols;session;load;time;src;seed;idcode;ship;owner;role;cohort;tier;seed100;class;macro;job;commanderclass;born;sector;sectorowner'"/>
         <debug_to_file name="'ship_snap.csv'" directory="$Dir" text="'#cols;session;load;snap;time;atfon;seed;idcode;role;cohort;trades;buys;sells;exch;samples;idlesamples;order;sector;sectorowner'"/>
         <debug_to_file name="'losses.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;seed;idcode;owner;role;cohort;tier;class;macro;job;born;lifetime;trades;buys;sells;sector;sectorname;sectorowner;contested;ownsector;enemysector;flag1;flag2;xenowned;xen;def;zonecode;killer;killerclass;killerowner;killmethod;order;escortnow;escortsamples;cvsamples;cvdeployed;intrack'"/>
-        <debug_to_file name="'fleet.csv'" directory="$Dir" text="'#cols;session;load;snap;time;atfon;owner;role;cohort;n;trade;collect;idle;other;noorder;docked;idlemoving;trades;buys;sells;exch;losses;dangerentries;births'"/>
+        <debug_to_file name="'fleet.csv'" directory="$Dir" text="'#cols;session;load;snap;time;atfon;owner;role;cohort;n;trade;collect;idle;other;noorder;docked;idlemoving;trades;buys;sells;exch;losses;dangerentries;births;cohoff'"/>
         <debug_to_file name="'dangerentries.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;seed;idcode;owner;class;cohort;tier;formationleader;from;sector;sectorowner;flag1;flag2;xenowned;enemy;zonecode;order'"/>
         <debug_to_file name="'stations.csv'" directory="$Dir" text="'#cols;session;load;snap;time;atfon;station;seed;idcode;owner;macro;sector;sectorowner;type;operational;nprod;prodfill_mean;prodfill_max;prodfull_n;nres;resfill_mean;resfill_min;resempty_n;reslow_n;trades'"/>
         <debug_to_file name="'territory.csv'" directory="$Dir" text="'#cols;session;load;snap;time;atfon;owner;sectors;contested;stations;operational;defence;defenceplanned;shipyards;wharfs;equipdocks;tradestations;factories;construction'"/>
         <debug_to_file name="'territory_changes.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;sector;sectorname;newowner;oldowner'"/>
-        <debug_to_file name="'builds.csv'" directory="$Dir" text="'#cols;session;load;snap;time;atfon;bs;seed;owner;sector;sectorowner;inside;sectorflag2;base;baseidcode;basemacro;planneddefence;isexpansion;waitres;waitcv;isbuilding;cv;cvidcode;cvdeployed;nwares;needunits;cargounits;buildage;delivtrades;delivunits'"/>
+        <debug_to_file name="'builds.csv'" directory="$Dir" text="'#cols;session;load;snap;time;atfon;bs;seed;owner;sector;sectorowner;inside;sectorflag2;base;baseidcode;basemacro;planneddefence;isexpansion;waitres;waitcv;isbuilding;cv;cvidcode;cvdeployed;nwares;needunits;cargounits;buildage;delivtrades;delivunits;modsbuilt;modscon;seqcount;stage;stages;curmod;elapsedstep;steptime;elapsedtotal;totaltime;slotwares;slotunits'"/>
         <debug_to_file name="'build_events.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;event;object;objclass;owner;buildfaction;macro;isexpansion;buildobject;buildobjectidcode;buildage;sector;sectorowner;inside'"/>
-        <debug_to_file name="'cvs.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;seed;idcode;owner;order;target;targetidcode;targetsector;targetsectorowner;targetinside;targetflag2;deployed;escorted;escortby;sector;sectorowner'"/>
+        <debug_to_file name="'cvs.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;seed;idcode;owner;order;target;targetidcode;targetsector;targetsectorowner;targetinside;targetflag2;deployed;escorted;escortby;sector;sectorowner;tgtmodsbuilt;tgtmodscon;cvwork;cvhull;cvshield;escdistkm;escortrole;cvorderage;noescort'"/>
+        <debug_to_file name="'cvtrips.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;outcome;seed;idcode;owner;target;targetidcode;targetmacro;targetowner;targetsector;targetsectorowner;targetinside;targetflag2;start;duration;samples;escsamples;escshare;firstesc;maxdanger;sectors;dangersectors;deployedat;endsector;endsectorowner;killerowner;killmethod'"/>
+        <debug_to_file name="'combat.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;role;seed;idcode;owner;sector;sectorowner;attclass;attowner;attmacro;attidcode;method;hull;shield;escorted;subs;guardassigned'"/>
+        <debug_to_file name="'guardkills.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;killerrole;killerseed;killeridcode;killerowner;killcount;victimclass;victimmacro;victimowner;victimidcode;method;sector;sectorowner;xenonvictim'"/>
+        <debug_to_file name="'cvspawns.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;owner;result;seed;idcode;macro;job;bs;bsseed;baseidcode;sitesector;sitesectorowner;inside;siteflag2;spawnstation;spawnstationidcode;spawnsector;jumps'"/>
         <debug_to_file name="'guards.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;owner;ncv;cvdeployed;cvdeploying;cvescorted;lead;l2;m;s;leadescorting;l2escorting;leadsubs;l2subs;leadorder;l2order;leadcmd;l2cmd'"/>
         <debug_to_file name="'danger.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;version;nsectors;scanned;flag1;flag2;xenowned;flag1_nonxen;flag2_nonxen;on1;off1;on2;off2;scanmin;scanmax'"/>
         <debug_to_file name="'danger_flips.csv'" directory="$Dir" text="'#cols;session;load;time;atfon;sector;sectorname;owner;tier;state;xen;def;xenowned'"/>
@@ -304,6 +453,7 @@
         <reset_cue cue="StationPass"/>
         <reset_cue cue="BuildPass"/>
         <reset_cue cue="KillSwitch"/>
+        <include_actions ref="TradeArm"/>
       </actions>
     </library>
 
@@ -422,6 +572,8 @@
                 <set_value name="$spk" exact="$sp.seed"/>
                 <do_if value="$Info.{$spk}?">
                   <set_value name="$spe" exact="$Info.{$spk}"/>
+                  <set_value name="$cc_e" exact="$spe"/>
+                  <include_actions ref="CurCohort"/>
                   <set_value name="$SP_Rows" exact="$SP_Rows + 1"/>
                   <debug_to_file name="'ship_snap.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, $SP_Snap, player.age, if @global.$ATF_Safety.$Enabled then 1 else 0, $spk, $spe.$id, $spe.$role, $CohNames.{$spe.$ci + 1}, $spe.$tr, $spe.$buy, $spe.$sell, $spe.$ex, $spe.$ns, $spe.$ni, @$sp.order.id, @$sp.sector.macro.id, @$sp.sector.owner.id]"/>
                 </do_if>
@@ -468,12 +620,32 @@
                 <set_value name="$de" exact="$Info.{$dk}"/>
               </do_if>
             </do_if>
+            <do_if value="$de">
+              <set_value name="$cc_e" exact="$de"/>
+              <include_actions ref="CurCohort"/>
+            </do_if>
             <set_value name="$dsec" exact="@$dd.sector"/>
             <set_value name="$ddm" exact="@global.$ATF_Danger.{$dsec}"/>
             <set_value name="$down" exact="if $de then $de.$own else @$dd.trueowner"/>
             <set_value name="$zc_zone" exact="@$dd.zone"/>
             <include_actions ref="ZoneCode"/>
             <debug_to_file name="'losses.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, player.age, if @global.$ATF_Safety.$Enabled then 1 else 0, $dk, if $de then $de.$id else @$dd.idcode, @$down.id, if $de then $de.$role else 'unknown', if $de then $CohNames.{$de.$ci + 1} else 'unknown', if $de then $de.$tier else -1, @$dd.class, @$dd.macro.id, if $de then $de.$job else 'unknown', if $de then $de.$born else -1, if $de then player.age - $de.$born else -1, if $de then $de.$tr else -1, if $de then $de.$buy else -1, if $de then $de.$sell else -1, @$dsec.macro.id, @$dsec.knownname, @$dsec.owner.id, @$dsec.iscontested, @$dsec.owner == $down, @$down.hasrelation.enemy.{$dsec.owner}, @$ddm.$flag.{1}, @$ddm.$flag.{2}, @$ddm.$xenowned, @$ddm.$xen, @$ddm.$def, $zc_code, $dkk, @$dkk.class, @$dkk.trueowner.id, event.param2, @$dd.order.id, if $de then $de.$esc else 0, if $de then $de.$escn else 0, if $de then $de.$cvs else 0, if $de then $de.$dep else 0, if $de then 1 else 0]"/>
+            <do_if value="$dk">
+              <do_if value="$CombatLast.{$dk}?">
+                <remove_value name="$CombatLast.{$dk}"/>
+              </do_if>
+              <do_if value="$GKills.{$dk}?">
+                <remove_value name="$GKills.{$dk}"/>
+              </do_if>
+              <do_if value="$Trips.{$dk}?">
+                <set_value name="$tc_k" exact="$dk"/>
+                <set_value name="$tc_out" exact="if $Trips.{$dk}.$dep then 'died_deployed' else 'died_enroute'"/>
+                <set_value name="$tc_sec" exact="$dsec"/>
+                <set_value name="$tc_kill" exact="if @$dkk.trueowner.id then $dkk.trueowner.id else 'none'"/>
+                <set_value name="$tc_km" exact="event.param2"/>
+                <include_actions ref="TripClose"/>
+              </do_if>
+            </do_if>
             <do_if value="$de">
               <set_value name="$ag_f" exact="$de.$own"/>
               <set_value name="$ag_k" exact="$de.$key"/>
@@ -489,31 +661,38 @@
         </cue>
 
         <!-- ================================================================================= -->
-        <!-- Completed trades, galaxy-wide. param2 = trade order (buyer and seller), param = offer -->
+        <!-- Completed trades. event_trade_completed does not bubble up to the galaxy (a galaxy-wide  -->
+        <!-- listener saw zero events in 12 h), so there is one listener per sector, as vanilla does.  -->
+        <!-- TradeArm signals TradeSector once per sector not yet in $TradeListen (on every load and  -->
+        <!-- 10 s after Main starts); the instance records its sector, so a save never gets two      -->
+        <!-- listeners for one sector, and a save made before this change is armed on its next load. -->
+        <!-- param2 = trade order (buyer and seller), param = offer                                   -->
         <!-- ================================================================================= -->
-        <cue name="TradeDone" instantiate="true">
+        <cue name="TradeSetup">
+          <delay exact="10s"/>
+          <actions>
+            <include_actions ref="TradeArm"/>
+          </actions>
+        </cue>
+
+        <cue name="TradeSector" instantiate="true">
           <conditions>
-            <event_trade_completed space="player.galaxy"/>
+            <event_cue_signalled/>
           </conditions>
           <actions>
-            <set_value name="$TrEv" exact="$TrEv + 1"/>
-            <set_value name="$tb" exact="if @event.param2.buyer then event.param2.buyer else @event.param.buyer"/>
-            <set_value name="$tsl" exact="if @event.param2.seller then event.param2.seller else @event.param.seller"/>
-            <do_if value="not $tb and not $tsl">
-              <set_value name="$TrNull" exact="$TrNull + 1"/>
-            </do_if>
-            <set_value name="$ts_ex" exact="@event.param2.iswareexchange or @event.param.iswareexchange"/>
-            <set_value name="$ts_amt" exact="if @event.param2.amount then event.param2.amount else 0"/>
-            <set_value name="$ts_x" exact="$tb"/>
-            <set_value name="$ts_side" exact="1"/>
-            <include_actions ref="TradeSide"/>
-            <set_value name="$ts_x" exact="$tsl"/>
-            <set_value name="$ts_side" exact="2"/>
-            <include_actions ref="TradeSide"/>
-            <remove_value name="$tb"/>
-            <remove_value name="$tsl"/>
-            <remove_value name="$ts_x"/>
+            <set_value name="this.$Sector" exact="event.param"/>
+            <set_value name="$TradeListen.{event.param}" exact="true"/>
           </actions>
+          <cues>
+            <cue name="SectorTradeDone" instantiate="true">
+              <conditions>
+                <event_trade_completed space="parent.$Sector"/>
+              </conditions>
+              <actions>
+                <include_actions ref="TradeEvent"/>
+              </actions>
+            </cue>
+          </cues>
         </cue>
 
         <!-- ================================================================================= -->
@@ -531,6 +710,8 @@
               <set_value name="$sck" exact="$scs.seed"/>
               <do_if value="$Info.{$sck}?">
                 <set_value name="$sce" exact="$Info.{$sck}"/>
+                <set_value name="$cc_e" exact="$sce"/>
+                <include_actions ref="CurCohort"/>
                 <set_value name="$scd" exact="@global.$ATF_Danger.{$scn}"/>
                 <set_value name="$scf" exact="@$scd.$flag.{if $sce.$tier gt 0 then $sce.$tier else 2}"/>
                 <set_value name="$scen" exact="@$sce.$own.hasrelation.enemy.{$scn.owner}"/>
@@ -590,6 +771,8 @@
                 <set_value name="$fk" exact="$fs.seed"/>
                 <set_value name="$fe" exact="if $Info.{$fk}? then $Info.{$fk} else null"/>
                 <do_if value="$fe">
+                  <set_value name="$cc_e" exact="$fe"/>
+                  <include_actions ref="CurCohort"/>
                   <set_value name="$ag_f" exact="$fe.$own"/>
                   <set_value name="$ag_k" exact="$fe.$key"/>
                 </do_if>
@@ -632,7 +815,7 @@
                   <set_value name="$LogText" exact="'TRADE EVENTS OK: %s event_trade_completed since this load (fleet pass %s; tracked ship side %s, untracked ship side %s, no buyer/seller %s in total)'.[$TrEv - @$TrEvLoad0, $FP_Snap, $TrTracked, $TrUntracked, $TrNull]"/>
                 </do_if>
                 <do_else>
-                  <set_value name="$LogText" exact="'WARNING: TRADE EVENTS MISSING: no event_trade_completed on space=player.galaxy since this load (fleet pass %s, %s in total); every trade column will be empty'.[$FP_Snap, $TrEv]"/>
+                  <set_value name="$LogText" exact="'WARNING: TRADE EVENTS MISSING: no event_trade_completed from the per-sector listeners since this load (fleet pass %s, %s in total); every trade column will be empty'.[$FP_Snap, $TrEv]"/>
                 </do_else>
                 <include_actions ref="Log"/>
               </do_if>
@@ -640,7 +823,7 @@
                 <do_for_each name="$fpk" in="$fpt.keys.list">
                   <set_value name="$fpl" exact="$Agg.{$fpf}.{$fpk}"/>
                   <set_value name="$fpri" exact="if $fpk ge 50 then 5 else if $fpk ge 40 then 4 else if $fpk ge 30 then 3 else if $fpk ge 20 then 2 else 1"/>
-                  <debug_to_file name="'fleet.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, $FP_Snap, player.age, $fpon, $fpf.id, $RoleNames.{$fpri}, $CohNames.{$fpk - 10 * $fpri + 1}, $fpl.{1}, $fpl.{2}, $fpl.{3}, $fpl.{4}, $fpl.{5}, $fpl.{6}, $fpl.{7}, $fpl.{8}, $fpl.{9}, $fpl.{10}, $fpl.{11}, $fpl.{12}, $fpl.{13}, $fpl.{14}, $fpl.{15}]"/>
+                  <debug_to_file name="'fleet.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, $FP_Snap, player.age, $fpon, $fpf.id, $RoleNames.{$fpri}, $CohNames.{$fpk - 10 * $fpri + 1}, $fpl.{1}, $fpl.{2}, $fpl.{3}, $fpl.{4}, $fpl.{5}, $fpl.{6}, $fpl.{7}, $fpl.{8}, $fpl.{9}, $fpl.{10}, $fpl.{11}, $fpl.{12}, $fpl.{13}, $fpl.{14}, $fpl.{15}, if @global.$ATF_Safety.$CohortOffset then global.$ATF_Safety.$CohortOffset else 0]"/>
                   <do_all exact="7" counter="$fpi">
                     <set_value name="$Agg.{$fpf}.{$fpk}.{$fpi + 8}" exact="0"/>
                   </do_all>
@@ -810,8 +993,20 @@
                     <set_value name="$bbcu" exact="$bbcu + [$bbn, $bb.cargo.{$bbx}.count].min"/>
                   </do_for_each>
                   <set_value name="$bbcv" exact="@$bbm.constructionvessel"/>
-                  <debug_to_file name="'builds.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, $BP_Snap, player.age, if @global.$ATF_Safety.$Enabled then 1 else 0, $bb, $bbk, $bb.trueowner.id, @$bb.sector.macro.id, @$bb.sector.trueowner.id, @$bb.sector.trueowner == $bb.trueowner, @global.$ATF_Danger.{$bb.sector}.$flag.{2}, @$bb.base, @$bb.base.idcode, @$bb.base.macro.id, @$BP_Def.{$bb.base}, @$bbp.build.isexpansion, @$bbp.iswaitingforresources, @$bbp.iswaitingforconstructionvessel, @$bbp.isbuilding, $bbcv, @$bbcv.idcode, @$bbm.constructionvesseldeployed, $bbw.count, $bbnu, $bbcu, @$bbp.build.age, @$BSTr.{$bbk}, @$BSU.{$bbk}]"/>
+                  <set_value name="$bbo" exact="@$bbp.build.buildobject"/>
+                  <do_if value="not $bbo">
+                    <set_value name="$bbo" exact="@$bb.base"/>
+                  </do_if>
+                  <set_value name="$bbsl" exact="if @$bbp.neededslotresources.list.count gt 0 then $bbp.neededslotresources.list else []"/>
+                  <set_value name="$bbsu" exact="0"/>
+                  <do_for_each name="$bbx" in="$bbsl">
+                    <set_value name="$bbsu" exact="$bbsu + $bbp.neededslotresources.{$bbx}.count"/>
+                  </do_for_each>
+                  <debug_to_file name="'builds.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, $BP_Snap, player.age, if @global.$ATF_Safety.$Enabled then 1 else 0, $bb, $bbk, $bb.trueowner.id, @$bb.sector.macro.id, @$bb.sector.trueowner.id, @$bb.sector.trueowner == $bb.trueowner, @global.$ATF_Danger.{$bb.sector}.$flag.{2}, @$bb.base, @$bb.base.idcode, @$bb.base.macro.id, @$BP_Def.{$bb.base}, @$bbp.build.isexpansion, @$bbp.iswaitingforresources, @$bbp.iswaitingforconstructionvessel, @$bbp.isbuilding, $bbcv, @$bbcv.idcode, @$bbm.constructionvesseldeployed, $bbw.count, $bbnu, $bbcu, @$bbp.build.age, @$BSTr.{$bbk}, @$BSU.{$bbk}, @$bbo.modules.operational.count, @$bbo.modules.construction.count, @$bbp.build.constructionsequence.count, @$bbp.build.constructionsequence.stage.current, @$bbp.build.constructionsequence.stage.count, @$bbp.constructingmodule.macro.id, @$bbp.elapsedsteptime, @$bbp.steptime, @$bbp.elapsedtime, @$bbp.totaltime, $bbsl.count, $bbsu]"/>
                   <remove_value name="$bbw"/>
+                  <remove_value name="$bbsl"/>
+                  <remove_value name="$bbsu"/>
+                  <remove_value name="$bbo"/>
                 </do_if>
                 <set_value name="$BSTr.{$bbk}" exact="0"/>
                 <set_value name="$BSU.{$bbk}" exact="0"/>
@@ -863,6 +1058,103 @@
           </actions>
         </cue>
 
+        <!-- F2 failsafe attempts, signalled by the core once per attempt (spawned or not). The
+             analyser follows each spawned CV through cvs.csv, build_events.csv and losses.csv. -->
+        <cue name="CVSpawnLogged" instantiate="true">
+          <conditions>
+            <event_cue_signalled cue="md.ATF_Builders.CVSpawnLog"/>
+          </conditions>
+          <actions>
+            <set_value name="$csp" exact="event.param"/>
+            <set_value name="$cspbs" exact="@$csp.$site.buildstorage"/>
+            <set_value name="$cspss" exact="@$csp.$site.sector"/>
+            <set_value name="$cspsh" exact="if @$csp.$ship.exists then $csp.$ship else null"/>
+            <debug_to_file name="'cvspawns.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, player.age, if @global.$ATF_Safety.$Enabled then 1 else 0, @$csp.$faction.id, @$csp.$reason, @$cspsh.seed, @$cspsh.idcode, @$cspsh.macro.id, @$cspsh.job, $cspbs, @$cspbs.seed, @$cspbs.base.idcode, @$cspss.macro.id, @$cspss.trueowner.id, @$cspss.trueowner == @$csp.$faction, @global.$ATF_Danger.{$cspss}.$flag.{2}, @$csp.$station, @$csp.$station.idcode, @$csp.$sector.macro.id, if @$csp.$sector and $cspss then $csp.$sector.gatedistance.{$cspss} else -1]"/>
+            <remove_value name="$csp"/>
+            <remove_value name="$cspbs"/>
+            <remove_value name="$cspss"/>
+            <remove_value name="$cspsh"/>
+          </actions>
+        </cue>
+
+        <!-- ================================================================================= -->
+        <!-- Escort effect: attacks on tracked CVs / guards (throttled per victim in CombatLog), -->
+        <!-- guard kills, and the sectors a CV enters on its current trip.                       -->
+        <!-- ================================================================================= -->
+        <cue name="CVAttacked" instantiate="true">
+          <conditions>
+            <event_object_attacked group="$CVs"/>
+            <!-- throttle in the conditions: no cue instance for hits within 60 s of the last row -->
+            <check_value value="not $CombatLast.{@event.object.seed}? or player.age ge $CombatLast.{@event.object.seed} + 60s"/>
+          </conditions>
+          <actions>
+            <set_value name="$cb_obj" exact="event.object"/>
+            <set_value name="$cb_att" exact="event.param"/>
+            <set_value name="$cb_km" exact="event.param2"/>
+            <include_actions ref="CombatLog"/>
+          </actions>
+        </cue>
+
+        <cue name="GuardAttacked" instantiate="true">
+          <conditions>
+            <event_object_attacked group="$Guards"/>
+            <!-- throttle in the conditions: no cue instance for hits within 60 s of the last row -->
+            <check_value value="not $CombatLast.{@event.object.seed}? or player.age ge $CombatLast.{@event.object.seed} + 60s"/>
+          </conditions>
+          <actions>
+            <set_value name="$cb_obj" exact="event.object"/>
+            <set_value name="$cb_att" exact="event.param"/>
+            <set_value name="$cb_km" exact="event.param2"/>
+            <include_actions ref="CombatLog"/>
+          </actions>
+        </cue>
+
+        <!-- object = killer (a guard ship), param = killed object, param2 = kill method -->
+        <cue name="GuardKill" instantiate="true">
+          <conditions>
+            <event_object_killed_object group="$Guards"/>
+          </conditions>
+          <actions>
+            <set_value name="$gkv" exact="event.param"/>
+            <do_if value="@$gkv.isclass.ship or @$gkv.isclass.station">
+              <set_value name="$gk" exact="event.object"/>
+              <set_value name="$gkk" exact="@$gk.seed"/>
+              <do_if value="$gkk and $Info.{$gkk}?">
+                <set_value name="$GKills.{$gkk}" exact="@$GKills.{$gkk} + 1"/>
+                <debug_to_file name="'guardkills.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, player.age, if @global.$ATF_Safety.$Enabled then 1 else 0, $Info.{$gkk}.$role, $gkk, $Info.{$gkk}.$id, $Info.{$gkk}.$own.id, $GKills.{$gkk}, @$gkv.class, @$gkv.macro.id, @$gkv.trueowner.id, @$gkv.idcode, event.param2, @$gk.sector.macro.id, @$gk.sector.owner.id, @$gkv.trueowner == faction.xenon]"/>
+              </do_if>
+              <remove_value name="$gk"/>
+              <remove_value name="$gkk"/>
+            </do_if>
+            <remove_value name="$gkv"/>
+          </actions>
+        </cue>
+
+        <!-- danger level of every sector a CV enters while it has an open, undeployed trip: 0 none, 1 flagged (tier 2),
+             2 $xenowned (owned by Xenon / Kha'ak or contested by Xenon) -->
+        <cue name="CVSector" instantiate="true">
+          <conditions>
+            <event_object_changed_sector group="$CVs"/>
+          </conditions>
+          <actions>
+            <set_value name="$cvk" exact="@event.object.seed"/>
+            <set_value name="$cvn" exact="event.param"/>
+            <do_if value="$cvk and $cvn and $Trips.{$cvk}?">
+              <do_if value="not $Trips.{$cvk}.$dep">
+                <set_value name="$cvd" exact="if @global.$ATF_Danger.{$cvn}.$xenowned then 2 else if @global.$ATF_Danger.{$cvn}.$flag.{2} then 1 else 0"/>
+                <set_value name="$Trips.{$cvk}.$secs" exact="$Trips.{$cvk}.$secs + 1"/>
+                <do_if value="$cvd gt 0">
+                  <set_value name="$Trips.{$cvk}.$dsecs" exact="$Trips.{$cvk}.$dsecs + 1"/>
+                  <set_value name="$Trips.{$cvk}.$maxd" exact="[$Trips.{$cvk}.$maxd, $cvd].max"/>
+                </do_if>
+                <remove_value name="$cvd"/>
+              </do_if>
+            </do_if>
+            <remove_value name="$cvk"/>
+            <remove_value name="$cvn"/>
+          </actions>
+        </cue>
+
         <!-- ================================================================================= -->
         <!-- CVs and builder guards every 5 min (small sets, one frame).                        -->
         <!-- ================================================================================= -->
@@ -879,6 +1171,8 @@
               <do_if value="$Info.{$cg.seed}?">
                 <set_value name="$Info.{$cg.seed}.$esc" exact="false"/>
                 <set_value name="$Info.{$cg.seed}.$escby" exact="'none'"/>
+                <set_value name="$Info.{$cg.seed}.$escl" exact="null"/>
+                <set_value name="$Info.{$cg.seed}.$escrole" exact="'none'"/>
               </do_if>
             </do_for_each>
             <!-- per faction: [lead, l2, m, s, leadescorting, l2escorting, leadsubs, l2subs, leadorder, l2order, leadcmd, l2cmd] -->
@@ -900,6 +1194,8 @@
                   <do_if value="@$cgm.isclass.ship and $Info.{$cgm.seed}? and $Info.{$cgm.seed}.$ri == 3">
                     <set_value name="$Info.{$cgm.seed}.$esc" exact="true"/>
                     <set_value name="$Info.{$cgm.seed}.$escby" exact="$cge.$id"/>
+                    <set_value name="$Info.{$cgm.seed}.$escl" exact="$cg"/>
+                    <set_value name="$Info.{$cgm.seed}.$escrole" exact="$cge.$role"/>
                     <set_value name="$GA.{$cgf}.{$cgi + 4}" exact="1"/>
                   </do_if>
                   <remove_value name="$cgm"/>
@@ -917,14 +1213,34 @@
                   <set_value name="$CA.{$cgf}" exact="[0, 0, 0, 0]"/>
                 </do_if>
                 <set_value name="$cgo" exact="@$cg.order.id"/>
-                <set_value name="$cgt" exact="if $cgo == 'DeployToStation' then @$cg.order.$station else null"/>
+                <!-- the CV's DeployToStation order, current or queued (as the core's CVDeployOrder: current order,
+                     else the first one in .orders; the default order as a last resort). A CV whose current order is
+                     something else while a deploy is queued keeps its trip and target. -->
+                <set_value name="$cgdo" exact="null"/>
+                <do_if value="$cgo == 'DeployToStation'">
+                  <set_value name="$cgdo" exact="$cg.order"/>
+                </do_if>
+                <do_else>
+                  <do_for_each name="$cgx" in="@$cg.orders">
+                    <do_if value="@$cgx.id == 'DeployToStation'">
+                      <set_value name="$cgdo" exact="$cgx"/>
+                      <break/>
+                    </do_if>
+                  </do_for_each>
+                  <remove_value name="$cgx"/>
+                  <do_if value="not $cgdo and @$cg.defaultorder.id == 'DeployToStation'">
+                    <set_value name="$cgdo" exact="$cg.defaultorder"/>
+                  </do_if>
+                </do_else>
+                <set_value name="$cgt" exact="@$cgdo.$station"/>
                 <set_value name="$cgts" exact="@$cgt.sector"/>
                 <set_value name="$cgdep" exact="@$cg.isdeployedconstructionvessel"/>
+                <set_value name="$cgbp" exact="@$cgt.buildstorage.buildprocessor"/>
                 <set_value name="$CA.{$cgf}.{1}" exact="$CA.{$cgf}.{1} + 1"/>
                 <do_if value="$cgdep">
                   <set_value name="$CA.{$cgf}.{2}" exact="$CA.{$cgf}.{2} + 1"/>
                 </do_if>
-                <do_if value="$cgo == 'DeployToStation'">
+                <do_if value="$cgt">
                   <set_value name="$CA.{$cgf}.{3}" exact="$CA.{$cgf}.{3} + 1"/>
                 </do_if>
                 <do_if value="$cge.$esc">
@@ -933,10 +1249,99 @@
                 </do_if>
                 <set_value name="$cge.$cvs" exact="$cge.$cvs + 1"/>
                 <set_value name="$cge.$dep" exact="$cgdep"/>
-                <debug_to_file name="'cvs.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, player.age, $cgon, $cg.seed, $cge.$id, $cgf.id, $cgo, $cgt, @$cgt.idcode, @$cgts.macro.id, @$cgts.trueowner.id, @$cgts.trueowner == $cgf, @global.$ATF_Danger.{$cgts}.$flag.{2}, $cgdep, $cge.$esc, $cge.$escby, @$cg.sector.macro.id, @$cg.sector.trueowner.id]"/>
+                <set_value name="$cgk" exact="$cg.seed"/>
+                <set_value name="$cgcs" exact="@$cg.sector"/>
+                <!-- trip bookkeeping: a trip = this CV with a DeployToStation order (current or queued) to one target
+                     station (order start time is not exposed, so the trip starts when the probe first sees the order).
+                     A new target ends the open trip: 'reached' if the CV was seen deployed on it, else 'retargeted'. -->
+                <do_if value="$cgt">
+                  <set_value name="$cgtk" exact="$cgt.seed"/>
+                  <do_if value="$Trips.{$cgk}? and $Trips.{$cgk}.$tgt != $cgtk">
+                    <set_value name="$tc_k" exact="$cgk"/>
+                    <set_value name="$tc_out" exact="if $Trips.{$cgk}.$dep then 'reached' else 'retargeted'"/>
+                    <set_value name="$tc_sec" exact="$cgcs"/>
+                    <set_value name="$tc_kill" exact="'none'"/>
+                    <set_value name="$tc_km" exact="'none'"/>
+                    <include_actions ref="TripClose"/>
+                  </do_if>
+                  <do_if value="not $Trips.{$cgk}?">
+                    <set_value name="$Trips.{$cgk}" exact="table[$id = $cge.$id, $own = $cgf.id, $tgt = $cgtk, $tgtid = (if @$cgt.idcode then $cgt.idcode else 'none'), $tgtmac = (if @$cgt.macro.id then $cgt.macro.id else 'none'), $tgtown = (if @$cgt.trueowner.id then $cgt.trueowner.id else 'none'), $tgtsec = (if @$cgts.macro.id then $cgts.macro.id else 'none'), $tgtsecown = (if @$cgts.trueowner.id then $cgts.trueowner.id else 'none'), $tgtin = (if @$cgts.trueowner == $cgf then 1 else 0), $tgtf2 = (if @global.$ATF_Danger.{$cgts}.$flag.{2} then 1 else 0), $start = player.age, $n = 0, $en = 0, $first = -1, $maxd = 0, $secs = 0, $dsecs = 0, $depat = -1, $dep = false]"/>
+                  </do_if>
+                  <do_if value="$cgdep">
+                    <do_if value="not $Trips.{$cgk}.$dep">
+                      <set_value name="$Trips.{$cgk}.$dep" exact="true"/>
+                      <set_value name="$Trips.{$cgk}.$depat" exact="player.age"/>
+                    </do_if>
+                  </do_if>
+                  <do_elseif value="not $Trips.{$cgk}.$dep">
+                    <set_value name="$Trips.{$cgk}.$n" exact="$Trips.{$cgk}.$n + 1"/>
+                    <do_if value="$cge.$esc">
+                      <set_value name="$Trips.{$cgk}.$en" exact="$Trips.{$cgk}.$en + 1"/>
+                      <do_if value="$Trips.{$cgk}.$first lt 0">
+                        <set_value name="$Trips.{$cgk}.$first" exact="player.age"/>
+                      </do_if>
+                    </do_if>
+                    <set_value name="$Trips.{$cgk}.$maxd" exact="[$Trips.{$cgk}.$maxd, (if @global.$ATF_Danger.{$cgcs}.$xenowned then 2 else if @global.$ATF_Danger.{$cgcs}.$flag.{2} then 1 else 0)].max"/>
+                  </do_elseif>
+                  <remove_value name="$cgtk"/>
+                </do_if>
+                <do_elseif value="$Trips.{$cgk}?">
+                  <set_value name="$tc_k" exact="$cgk"/>
+                  <set_value name="$tc_out" exact="if $Trips.{$cgk}.$dep then 'reached' else 'cancelled'"/>
+                  <set_value name="$tc_sec" exact="$cgcs"/>
+                  <set_value name="$tc_kill" exact="'none'"/>
+                  <set_value name="$tc_km" exact="'none'"/>
+                  <include_actions ref="TripClose"/>
+                </do_elseif>
+                <!-- escort distance, and why a CV heading for a site is not escorted. Core rule (GuardAssign): escort a
+                     CV only when its build site's sector is tier-2 flagged by the danger map, and never into a sector
+                     owned by an NPC faction hostile to the CV's faction. -->
+                <set_value name="$cgel" exact="if $cge.$esc and @$cge.$escl.isoperational then $cge.$escl else null"/>
+                <set_value name="$cgdist" exact="if $cgel and @$cgel.sector == $cgcs then $cg.distanceto.{$cgel} / 1km else -1"/>
+                <set_value name="$cgne" exact="'na'"/>
+                <do_if value="$cgt">
+                  <set_value name="$cgdg" exact="@global.$ATF_Danger.{$cgts}.$flag.{2} == true"/>
+                  <set_value name="$cgs" exact="@global.$ATF_Guards.{$cgf}"/>
+                  <do_if value="$cge.$esc">
+                    <set_value name="$cgne" exact="'escorted'"/>
+                  </do_if>
+                  <do_elseif value="not $cgdg">
+                    <set_value name="$cgne" exact="'safe'" comment="site sector not tier-2 flagged: the core does not escort"/>
+                  </do_elseif>
+                  <do_elseif value="@$cgts.trueowner and $cgts.trueowner != $cgf and $cgts.trueowner != faction.player and $cgts.trueowner != faction.xenon and $cgts.trueowner != faction.khaak and @$cgf.hasrelation.enemy.{$cgts.trueowner}">
+                    <set_value name="$cgne" exact="'hostile'" comment="core exception: no escort into a hostile NPC faction's sector"/>
+                  </do_elseif>
+                  <do_elseif value="not @global.$ATF_Safety.$Enabled">
+                    <set_value name="$cgne" exact="'disabled'"/>
+                  </do_elseif>
+                  <do_elseif value="not (@$cgs.$lead.isoperational or @$cgs.$l2.isoperational)">
+                    <set_value name="$cgne" exact="'nosquad'"/>
+                  </do_elseif>
+                  <do_elseif value="@$cgs.$cv == $cg">
+                    <set_value name="$cgne" exact="'assigned_notattached'" comment="the squad picked this CV but its guard is not escorting it (yet)"/>
+                  </do_elseif>
+                  <do_elseif value="@$cgs.$hascv">
+                    <set_value name="$cgne" exact="'squadbusy'"/>
+                  </do_elseif>
+                  <do_else>
+                    <set_value name="$cgne" exact="'unassigned'" comment="free squad that has not (yet) picked this CV: assignment latency"/>
+                  </do_else>
+                  <remove_value name="$cgs"/>
+                  <remove_value name="$cgdg"/>
+                </do_if>
+                <debug_to_file name="'cvs.csv'" directory="$Dir" text="'%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s'.[$Session, $LoadId, player.age, $cgon, $cgk, $cge.$id, $cgf.id, $cgo, $cgt, @$cgt.idcode, @$cgts.macro.id, @$cgts.trueowner.id, @$cgts.trueowner == $cgf, @global.$ATF_Danger.{$cgts}.$flag.{2}, $cgdep, $cge.$esc, $cge.$escby, @$cg.sector.macro.id, @$cg.sector.trueowner.id, @$cgt.modules.operational.count, @$cgt.modules.construction.count, @$cgbp.isbuilding, @$cg.hullpercentage, @$cg.shieldpercentage, $cgdist, if @$cge.$escrole then $cge.$escrole else 'none', if $Trips.{$cgk}? then player.age - $Trips.{$cgk}.$start else -1, $cgne]"/>
                 <remove_value name="$cge"/>
+                <remove_value name="$cgel"/>
+                <remove_value name="$cgdo"/>
                 <remove_value name="$cgt"/>
                 <remove_value name="$cgts"/>
+                <remove_value name="$cgbp"/>
+                <remove_value name="$cgdist"/>
+                <remove_value name="$cgne"/>
+                <remove_value name="$cgk"/>
+                <remove_value name="$cgcs"/>
+                <remove_value name="$cgo"/>
+                <remove_value name="$cgdep"/>
               </do_if>
             </do_for_each>
             <!-- one guards.csv row per faction that has tracked ships, CVs or guards -->

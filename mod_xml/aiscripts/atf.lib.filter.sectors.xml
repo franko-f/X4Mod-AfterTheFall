@@ -64,12 +64,15 @@
         <set_value name="$stats.$FilterPassThrough" exact="@$stats.$FilterPassThrough + 1"/>
         <return value="$spaces"/>
       </do_if>
-      <do_if value="not $cfg.$CohortModulus? or not $cfg.$CohortVanillaBelow? or not $cfg.$TierModulus? or not $cfg.$TierOneBelow?">
+      <do_if value="not $cfg.$VerySafeShipPct? or not $cfg.$SafeShipPct?">
         <set_value name="$stats.$FilterPassThrough" exact="@$stats.$FilterPassThrough + 1"/>
         <return value="$spaces"/>
       </do_if>
-      <set_value name="$seedabs" exact="abs($ship.seed)"/>
-      <do_if value="($seedabs % $cfg.$CohortModulus lt $cfg.$CohortVanillaBelow) or @$ship.commander.isclass.buildstorage">
+      <!-- cohort slot 0-99: modulus first, then the rotating offset (state, advanced by
+           md/atf_danger.xml; missing = 0), so the sum cannot overflow. Slots below VerySafeShipPct
+           are tier 1, the next SafeShipPct tier 2, the rest vanilla. -->
+      <set_value name="$slot" exact="(abs($ship.seed) % 100 + @$cfg.$CohortOffset) % 100"/>
+      <do_if value="($slot ge $cfg.$VerySafeShipPct + $cfg.$SafeShipPct) or @$ship.commander.isclass.buildstorage">
         <set_value name="$stats.$FilterPassThrough" exact="@$stats.$FilterPassThrough + 1"/>
         <return value="$spaces"/>
       </do_if>
@@ -77,7 +80,7 @@
       <!-- safe cohort from here on -->
       <set_value name="$stats.$FilterSafe" exact="@$stats.$FilterSafe + 1"/>
       <!-- 4.2 tier -->
-      <set_value name="$tier" exact="if $seedabs % $cfg.$TierModulus lt $cfg.$TierOneBelow then 1 else 2"/>
+      <set_value name="$tier" exact="if $slot lt $cfg.$VerySafeShipPct then 1 else 2"/>
       <set_value name="$danger" exact="@global.$ATF_Danger"/>
       <!-- highway cover possible: S/M and not a formation leader (formation leaders do not use local highways) -->
       <set_value name="$cover" exact="$ship.isclass.{[class.ship_s, class.ship_m]} and not $ship.isformationleader"/>

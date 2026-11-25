@@ -4,35 +4,57 @@
   and the review fixes in section 11, which override them).
 
     F1  Trickle      every $TrickleInterval: tops up NPC build storages that wait for resources
-                     (stateless; amount = ceil(need / ticks left), capped at the remaining need; a
-                     build already past $TrickleFinishBy is spread over at least $TrickleMinTicks)
+                     (stateless; amount = ceil(need / ticks left), capped at the remaining need. Before the
+                     build's FinishBy, ticks left = ticks until FinishBy; after it (or after the core was
+                     last switched on, whichever is later) the rest is delivered over $TrickleLateTicks
+                     ticks, about 1/N of the need per tick. $TrickleEnabledSince is kept by the Trickle cue)
     F2  CVCheck      every $CVCheckInterval: a faction with $CVJobs, a site waiting for a CV and ZERO
                      construction vessels (living NPC-job CVs, or waiting / requested ones whose build
-                     is processing at a shipyard) gets one real job CV from $CVJobs, requested for the
+                     is processing at a shipyard; the player-reserved *_playeronly CVs, default order
+                     FindBuildTasks playeronly=true, never count) gets one real job CV from $CVJobs, requested for the
                      site's sector (FindBuildTasks range anchored there) and spawned docked at its own
-                     safe station nearest the site
+                     safe station nearest the site. A site the unsafe build gate blocks is never chosen
+                     as the anchor
         CVOrder      remembers each watched CV's DeployToStation target (by seed) while it is alive
+                     (never a player-hired *_playeronly CV); clears its deployed mark when it leaves
+        CVSiteFails  (state, no cue) per build station (keyed by its seed) the consecutive CV deaths on the
+                     way, counted in CVLost, reset by the CVCheck census when a CV is deployed there,
+                     forgotten after $CVSiteFailForget; from $CVSiteFailLimit deaths (0 = gate off) the
+                     vanilla 'Requested for build' handler (aiscripts/order.build.find.task.xml, patched)
+                     makes CVs refuse the site until $until
         CVLost       a destroyed CV's sector and its remembered target's sector are checked 3 s later;
                      build modules there that now wait for a CV signal nearby CVs at once
-                     ('request construction vessel', as vanilla)
+                     ('request construction vessel', as vanilla); the target is skipped once it has a
+                     recorded death
     B2  GuardCheck   every $GuardCheckInterval, one faction per frame: spawn the builder-guard squad
                      (no earlier than $GuardRespawnCooldown after losing one), replace a lost leader,
-                     escort a CV deploying to one of the faction's own sites outside its own or into
-                     dangerous space (dangerous pre-empts), release it when the CV dies or has no
-                     DeployToStation order to the assigned station. Kill switch off: every assignment
-                     is released once, nothing is assigned or spawned.
+                     escort a CV deploying to any build site (whoever owns the station) whose sector
+                     is flagged dangerous for tier 2 (never a safe own / allied sector), release it
+                     when the CV dies or has no DeployToStation order to the assigned station. While
+                     assigned, the leader's orders that would pull it away (restock, repair, resupply,
+                     equip) are cancelled. CVOrder runs the same pick (GuardAssign) for a CV the moment
+                     its DeployToStation order is ready. Kill switch off: every assignment is released
+                     once, nothing is assigned or spawned.
         GuardSoon    the same leader replacement / release, 2 s after a guard L or an escorted CV dies
 
   State (save-safe, all in globals):
     global.$ATF_Builders = table[$CVLast  = table[{faction} = time of the last F2 attempt],
                                  $Warned  = table[{faction} = true once a refused guard lead was logged],
                                  $LostAt  = table[{faction} = time the faction's last squad was lost],
-                                 $CVSite  = table[{CV seed} = station of its DeployToStation order]]
+                                 $CVSite  = table[{CV seed} = station of its DeployToStation order],
+                                 $CVSiteFails = table[{station seed} = table[$n = consecutive deaths, $last,
+                                                $until = blocked until, $site = the station]],
+                                 $CVDeployed = table[{CV seed} = true while deployed (rebuilt by
+                                               every census: deployed living CVs only)]]
     global.$ATF_Guards.{faction} = table[$lead, $l2, $esc = [escorts], $cv, $hascv, $station (the
-                                         assigned CV's target), $home (sector), $since]
+                                         assigned CV's target), $home (sector), $since, $resupplyAt (time of the last
+                                         resupply signal)]
   Counters: global.$ATF_Safety.$Stats ($TrickleTicks = storage top-ups, $TrickleWaresAdded = units,
     $CVSpawns, $CVSpawnFailed, $GuardSquadsSpawned, $GuardAssigned, $GuardReleased,
-    $GuardPromoted = replacement leaders spawned, $GuardSquadsLost).
+    $GuardPromoted = replacement leaders spawned, $GuardSquadsLost,
+    $CVSiteBlocks = site blocks started / extended,
+    $GuardResupplySignals = vanilla 'resupply' signals sent to short squads' leaders). Every F2 attempt also signals
+    CVSpawnLog (for the metrics probe).
 
   Every behaviour is gated by @global.$ATF_Safety.$Enabled; tunables are read at runtime and a
   missing tunable means "do nothing" (the cue idles and stays alive). Factions in
@@ -59,6 +81,12 @@
         </do_if>
         <do_if value="not global.$ATF_Builders.$CVLast?">
           <set_value name="global.$ATF_Builders.$CVLast" exact="table[]"/>
+        </do_if>
+        <do_if value="not global.$ATF_Builders.$CVSiteFails?">
+          <set_value name="global.$ATF_Builders.$CVSiteFails" exact="table[]"/>
+        </do_if>
+        <do_if value="not global.$ATF_Builders.$CVDeployed?">
+          <set_value name="global.$ATF_Builders.$CVDeployed" exact="table[]"/>
         </do_if>
         <do_if value="not global.$ATF_Builders.$Warned?">
           <set_value name="global.$ATF_Builders.$Warned" exact="table[]"/>
@@ -190,6 +218,7 @@
                 <break/>
               </do_if>
             </do_for_each>
+            <remove_value name="$do_o"/>
           </do_else>
         </do_if>
       </actions>
@@ -214,18 +243,30 @@
                 <break/>
               </do_if>
             </do_for_each>
+            <remove_value name="$do_o"/>
           </do_else>
         </do_if>
       </actions>
     </library>
 
-    <!-- in: $do_cv (alive). Remembers its DeployToStation target by seed for the CV-loss nudge. -->
+    <!-- in: $do_cv (alive). Remembers its DeployToStation target by seed for the CV-loss nudge and
+         the unsafe build gate. out: $do_order. A player-hired CV (default order FindBuildTasks
+         playeronly=true: player builds only) is never remembered (an entry from an older version is
+         dropped), so its death never counts against a site. -->
     <library name="CVRemember">
       <actions>
-        <include_actions ref="CVDeployOrder"/>
-        <do_if value="@$do_order.$station.exists">
-          <set_value name="global.$ATF_Builders.$CVSite.{$do_cv.seed}" exact="$do_order.$station"/>
+        <do_if value="@$do_cv.defaultorder.$playeronly">
+          <set_value name="$do_order" exact="null"/>
+          <do_if value="global.$ATF_Builders.$CVSite.{$do_cv.seed}?">
+            <remove_value name="global.$ATF_Builders.$CVSite.{$do_cv.seed}"/>
+          </do_if>
         </do_if>
+        <do_else>
+          <include_actions ref="CVDeployOrder"/>
+          <do_if value="@$do_order.$station.exists">
+            <set_value name="global.$ATF_Builders.$CVSite.{$do_cv.seed}" exact="$do_order.$station"/>
+          </do_if>
+        </do_else>
       </actions>
     </library>
 
@@ -254,18 +295,26 @@
             <set_value name="$tage" exact="$tbp.build.age"/>
             <set_value name="$tin" exact="@$tb.sector.trueowner == $tf" comment="re-evaluated every tick: the site's sector may change hands"/>
             <set_value name="$tstart" exact="if $tin then global.$ATF_Safety.$TrickleStartInside else global.$ATF_Safety.$TrickleStartOutside"/>
+            <set_value name="$tfinish" exact="if $tin then global.$ATF_Safety.$TrickleFinishByInside else global.$ATF_Safety.$TrickleFinishByOutside"/>
             <do_if value="$tage ge $tstart">
-              <!-- ticks left = max(1, ceil((FinishBy - age) / Interval)) -->
-              <set_value name="$tx" exact="(global.$ATF_Safety.$TrickleFinishBy - $tage) / global.$ATF_Safety.$TrickleInterval"/>
-              <set_value name="$tt" exact="($tx)i"/>
-              <do_if value="$tt lt $tx">
-                <set_value name="$tt" exact="$tt + 1"/>
+              <do_if value="$tage lt $tfinish">
+                <!-- before the finish time: ticks left = max(1, ceil((finish - age) / Interval)) -->
+                <set_value name="$tx" exact="($tfinish - $tage) / global.$ATF_Safety.$TrickleInterval"/>
+                <set_value name="$tt" exact="($tx)i"/>
+                <do_if value="$tt lt $tx">
+                  <set_value name="$tt" exact="$tt + 1"/>
+                </do_if>
+                <set_value name="$tt" exact="[1, $tt].max"/>
               </do_if>
-              <set_value name="$tt" exact="[1, $tt].max"/>
-              <!-- already past FinishBy (old save, after the kill window): spread over at least MinTicks -->
-              <do_if value="$tage ge global.$ATF_Safety.$TrickleFinishBy">
-                <set_value name="$tt" exact="[$tt, global.$ATF_Safety.$TrickleMinTicks].max"/>
-              </do_if>
+              <do_else>
+                <!-- the tail: counted from the later of the finish time and the moment the core was last
+                     switched on (a kill window must not hand the build everything at once). k whole ticks
+                     have passed since, so N - k are left: the per-tick amount stays about 1/N of the need
+                     at the tail start, and everything is in after N ticks -->
+                <set_value name="$tlate" exact="[player.age - $tage + $tfinish, global.$ATF_Safety.$TrickleEnabledSince].max"/>
+                <set_value name="$tk" exact="((player.age - $tlate) / global.$ATF_Safety.$TrickleInterval)i"/>
+                <set_value name="$tt" exact="[1, global.$ATF_Safety.$TrickleLateTicks - $tk].max"/>
+              </do_else>
               <set_value name="$tadded" exact="0"/>
               <do_if value="@$tbp.neededsequenceresources.list.count gt 0">
                 <!-- read the property directly every time (spec 0 rule 3) -->
@@ -296,22 +345,28 @@
     <!-- ============================================================================== -->
 
     <!--
-      in: $cc_ship, $cJobs (the faction's $CVJobs), $cAllJobs (all its builder jobs).
-      out: $cc = the ship counts as one of the faction's NPC construction vessels: its job is in
-      $CVJobs, or it is a build ship whose job is not one of the other builder jobs (the
-      *_playeronly ones) and whose default order is not player-only.
+      in: $cc_ship, $cJobs (the faction's $CVJobs, never a *_playeronly job), $cAllJobs (all its
+      builder jobs, player-only ones included).
+      out: $cc = the ship counts as one of the faction's NPC construction vessels, i.e. one that can
+      take NPC builds. A player-reserved CV (vanilla's two *_playeronly CVs per faction: default order
+      FindBuildTasks with param playeronly=true, which only answers player-owned build requests, see
+      order.build.find.task.xml 'Requested for build') never counts, whatever its job id. Otherwise
+      it counts when its job is in $CVJobs, or it is a build ship whose job is not one of the other
+      builder jobs (a foreign / commandeered CV with no player-only order).
     -->
     <library name="CVCounts">
       <actions>
         <set_value name="$cc" exact="false"/>
-        <set_value name="$cc_job" exact="@$cc_ship.job"/>
-        <do_if value="$cc_job and $cJobs.indexof.{$cc_job}">
-          <set_value name="$cc" exact="true"/>
+        <do_if value="not @$cc_ship.defaultorder.$playeronly">
+          <set_value name="$cc_job" exact="@$cc_ship.job"/>
+          <do_if value="$cc_job and $cJobs.indexof.{$cc_job}">
+            <set_value name="$cc" exact="true"/>
+          </do_if>
+          <do_elseif value="not ($cc_job and @$cAllJobs.indexof.{$cc_job}) and @$cc_ship.primarypurpose == purpose.build">
+            <set_value name="$cc" exact="true"/>
+          </do_elseif>
+          <remove_value name="$cc_job"/>
         </do_if>
-        <do_elseif value="not ($cc_job and @$cAllJobs.indexof.{$cc_job}) and @$cc_ship.primarypurpose == purpose.build and not @$cc_ship.defaultorder.$playeronly">
-          <set_value name="$cc" exact="true"/>
-        </do_elseif>
-        <remove_value name="$cc_job"/>
       </actions>
     </library>
 
@@ -399,6 +454,7 @@
             <do_else>
               <set_value name="global.$ATF_Safety.$Stats.$CVSpawnFailed" exact="@global.$ATF_Safety.$Stats.$CVSpawnFailed + 1"/>
             </do_else>
+            <signal_cue_instantly cue="md.ATF_Builders.CVSpawnLog" param="table[$faction = $cF, $ok = $sp_ok, $reason = if $sp_ok then 'spawned' else (if not $fs_sector then 'nostation' else (if not $cShip then 'refused' else 'spawnfailed')), $ship = (if $sp_ok then $cShip else null), $site = $cBM, $station = $fs_station, $sector = $fs_sector]"/>
           </do_if>
         </do_if>
         <remove_value name="$cWait"/>
@@ -409,7 +465,8 @@
     </library>
 
     <!--
-      CV-loss nudge. in: $nSector (where a CV died, or the sector of its remembered target). Every
+      CV-loss nudge. in: $nSector (where a CV died, or the sector of its remembered target), $nSkip
+      (a station not to nudge, or null). Every other
       non-excluded build module there that now waits for a CV and has none signals nearby CVs
       immediately, as build.buildstorage.xml does every 1-2 min / 30-40 min: the site owner's CVs
       first, then any CV with dock relation; sector first, then clusters within 5 jumps, nearest
@@ -424,7 +481,7 @@
           <set_value name="$nf" exact="@$nb.trueowner"/>
           <set_value name="$nm" exact="@$nb.buildmodule"/>
           <set_value name="$nn" exact="@$nm.container.tradenpc"/>
-          <do_if value="$nf and $nf != faction.player and not global.$ATF_Safety.$ExcludedFactions.indexof.{$nf} and $nm and $nn and @$nm.iswaitingforconstructionvessel and not @$nm.constructionvessel">
+          <do_if value="$nf and $nf != faction.player and not global.$ATF_Safety.$ExcludedFactions.indexof.{$nf} and $nm and $nn and @$nm.iswaitingforconstructionvessel and not @$nm.constructionvessel and (not $nSkip or @$nb.base != $nSkip)">
             <set_value name="$nn.$construction_vessel_response" exact="false"/>
             <find_cluster_in_range distances="$nDist" multiple="true" object="$nb" maxdistance="5"/>
             <set_value name="$nSpaces" exact="[$nb.sector]"/>
@@ -751,6 +808,90 @@
       </actions>
     </library>
 
+    <!--
+      Escort duty is primary: while the squad is assigned to a CV, cancel the leader's queued or running
+      orders that would pull it away from the CV: RestockSubordinates and Repair (interrupt.restock.xml
+      :1102 / :958, both immediate), Resupply (ammo; fight.attack.object.*.xml), Equip. An order in its
+      critical state is not cancelled (cancel_order); the next pass tries again. Reinforcement waits until
+      the squad is unassigned (resupply block in GuardMaintain). in: $gS
+    -->
+    <library name="GuardHoldOrders">
+      <actions>
+        <do_if value="@$gS.$lead.isoperational">
+          <do_for_each name="$gOrd" in="$gS.$lead.orders">
+            <set_value name="$gOid" exact="@$gOrd.id"/>
+            <do_if value="$gOid == 'RestockSubordinates' or $gOid == 'Repair' or $gOid == 'Resupply' or $gOid == 'Equip'">
+              <cancel_order order="$gOrd"/>
+            </do_if>
+          </do_for_each>
+          <remove_value name="$gOrd"/>
+          <remove_value name="$gOid"/>
+        </do_if>
+      </actions>
+    </library>
+
+    <!--
+      in: $gF (faction), $gS (its $ATF_Guards entry, squad alive), $gCVs (list of candidate CVs of
+      $gF), $gCurDanger (true when the current assignment's site is still flagged: then nothing is
+      picked). Escort eligibility (user decision 2026-11-24): a CV with a DeployToStation order to a build
+      site, whoever owns the station, whose sector the danger map flags for tier 2
+      (@global.$ATF_Danger.{sector}.$flag.{2}; Xenon/Kha'ak-owned and Xenon-contested sectors are always
+      flagged). CVs going to safe own or allied sectors are not escorted. Never a player-hired CV
+      (default order FindBuildTasks playeronly=true), and never into a sector owned by an NPC faction
+      hostile to $gF: the guards protect against Xenon/Kha'ak, not NPC wars (escorting a CV building in
+      enemy space would change cross-faction invasions); Xenon/Kha'ak, player and ownerless sectors are
+      not exempted. Ownership is sector.owner, as in atf.lib.filter.sectors and the danger map.
+      The first eligible CV is taken. Since every assignment is made to a flagged site, the only one a
+      candidate replaces is an assignment whose site is no longer flagged (flag cleared since, or made by
+      an older version): a flagged assignment is never replaced. Shared by GuardMaintain (every
+      GuardCheck pass, all the faction's CVs) and CVOrder (one CV, the moment it starts its transit).
+    -->
+    <library name="GuardAssign">
+      <actions>
+        <do_if value="not $gCurDanger">
+          <set_value name="$gPick" exact="null"/>
+          <set_value name="$gPickSt" exact="null"/>
+          <do_for_each name="$do_cv" in="$gCVs">
+            <do_if value="$do_cv != $gS.$cv and not @$do_cv.defaultorder.$playeronly">
+              <include_actions ref="CVDeployOrder"/>
+              <set_value name="$gSt" exact="@$do_order.$station"/>
+              <set_value name="$gSec" exact="@$gSt.sector"/>
+              <do_if value="$gSec and @global.$ATF_Danger.{$gSec}.$flag.{2}">
+                <set_value name="$gOwn" exact="@$gSec.owner"/>
+                <do_if value="not ($gOwn and $gOwn != $gF and $gOwn != faction.player and $gOwn != faction.xenon and $gOwn != faction.khaak and @$gF.hasrelation.enemy.{$gOwn})">
+                  <set_value name="$gPick" exact="$do_cv"/>
+                  <set_value name="$gPickSt" exact="$gSt"/>
+                  <break/>
+                </do_if>
+              </do_if>
+            </do_if>
+          </do_for_each>
+          <do_if value="$gPick">
+            <do_if value="$gS.$hascv">
+              <include_actions ref="GuardRelease"/>
+            </do_if>
+            <set_value name="$at_ship" exact="$gS.$lead"/>
+            <set_value name="$at_cmd" exact="$gPick"/>
+            <include_actions ref="Attach"/>
+            <!-- a pending RestockSubordinates / Repair / ... would run before the new Escort order -->
+            <include_actions ref="GuardHoldOrders"/>
+            <set_value name="$gS.$cv" exact="$gPick"/>
+            <set_value name="$gS.$station" exact="$gPickSt"/>
+            <set_value name="$gS.$hascv" exact="true"/>
+            <add_to_group groupname="$GuardWatch" object="$gPick"/>
+            <set_value name="global.$ATF_Safety.$Stats.$GuardAssigned" exact="@global.$ATF_Safety.$Stats.$GuardAssigned + 1"/>
+          </do_if>
+          <remove_value name="$gPick"/>
+          <remove_value name="$gPickSt"/>
+          <remove_value name="$gSt"/>
+          <remove_value name="$gSec"/>
+          <remove_value name="$gOwn"/>
+          <remove_value name="$do_cv"/>
+          <remove_value name="$do_order"/>
+        </do_if>
+      </actions>
+    </library>
+
     <!-- Squad alive (leader operational): track escorts, heal, validate / release / assign. -->
     <library name="GuardMaintain">
       <actions>
@@ -807,52 +948,66 @@
               <set_value name="$at_cmd" exact="$gS.$cv"/>
               <include_actions ref="Attach"/>
             </do_if>
+            <!-- stay with the CV until the assignment ends -->
+            <include_actions ref="GuardHoldOrders"/>
             <set_value name="$gCurDanger" exact="@global.$ATF_Danger.{$gS.$station.sector}.$flag.{2} == true"/>
           </do_else>
         </do_if>
 
-        <!-- assign (or pre-empt a non-dangerous assignment with a dangerous candidate): a CV of this
-             faction deploying to one of ITS OWN sites whose sector it does not own or that is
-             dangerous (tier-2 flag) -->
+        <!-- assign (or replace an assignment whose site is no longer flagged): every CV of this
+             faction (GuardAssign) -->
         <do_if value="not $gCurDanger">
           <find_ship_by_true_owner name="$gCVs" faction="$gF" space="player.galaxy" primarypurpose="purpose.build" class="class.ship_xl" multiple="true"/>
-          <set_value name="$gPick" exact="null"/>
-          <set_value name="$gPickSt" exact="null"/>
-          <set_value name="$gPickDanger" exact="false"/>
-          <do_for_each name="$do_cv" in="$gCVs">
-            <do_if value="$do_cv != $gS.$cv">
-              <include_actions ref="CVDeployOrder"/>
-              <set_value name="$gSt" exact="@$do_order.$station"/>
-              <set_value name="$gSec" exact="@$gSt.sector"/>
-              <do_if value="$gSec and @$gSt.trueowner == $gF">
-                <set_value name="$gDanger" exact="@global.$ATF_Danger.{$gSec}.$flag.{2} == true"/>
-                <do_if value="($gDanger or $gSec.trueowner != $gF) and ($gDanger or not $gS.$hascv) and (not $gPick or ($gDanger and not $gPickDanger))">
-                  <set_value name="$gPick" exact="$do_cv"/>
-                  <set_value name="$gPickSt" exact="$gSt"/>
-                  <set_value name="$gPickDanger" exact="$gDanger"/>
-                </do_if>
-              </do_if>
-            </do_if>
-          </do_for_each>
-          <do_if value="$gPick">
-            <do_if value="$gS.$hascv">
-              <include_actions ref="GuardRelease"/>
-            </do_if>
-            <set_value name="$at_ship" exact="$gLead"/>
-            <set_value name="$at_cmd" exact="$gPick"/>
-            <include_actions ref="Attach"/>
-            <set_value name="$gS.$cv" exact="$gPick"/>
-            <set_value name="$gS.$station" exact="$gPickSt"/>
-            <set_value name="$gS.$hascv" exact="true"/>
-            <add_to_group groupname="$GuardWatch" object="$gPick"/>
-            <set_value name="global.$ATF_Safety.$Stats.$GuardAssigned" exact="@global.$ATF_Safety.$Stats.$GuardAssigned + 1"/>
-          </do_if>
+          <include_actions ref="GuardAssign"/>
           <remove_value name="$gCVs"/>
-          <remove_value name="$gPick"/>
-          <remove_value name="$gPickSt"/>
-          <remove_value name="$gSt"/>
-          <remove_value name="$gSec"/>
         </do_if>
+
+        <!-- reinforce a short squad the vanilla way: signal the leader 'resupply' (the signal vanilla
+             order scripts send, e.g. order.mining.routine.xml:710; param2 = [urgent?], param3 =
+             debugchance). interrupt.restock.xml then creates a RestockSubordinates order (job ship
+             leaders only): the leader flies to a friendly shipyard, which builds the missing
+             subordinates (the engine attaches them to the leader; the escort-list code above adopts
+             them by job id). Only a squad that is alive, short and NOT escorting a CV (the leader
+             must not leave an escort), once per $GuardResupplyInterval per faction; 0 = off.
+             Squad lost entirely: GuardSpawn, not this. -->
+        <do_if value="not $gS.$hascv and @global.$ATF_Safety.$Enabled and @global.$ATF_Safety.$GuardResupplyInterval and $gF.doesresupply and $gLead.isoperational">
+          <do_if value="not $gS.$resupplyAt? or player.age ge $gS.$resupplyAt + global.$ATF_Safety.$GuardResupplyInterval">
+            <set_value name="$gHaveM" exact="0"/>
+            <set_value name="$gHaveS" exact="0"/>
+            <do_for_each name="$ge" in="$gS.$esc">
+              <do_if value="@$ge.job == @$gJ.$m">
+                <set_value name="$gHaveM" operation="add"/>
+              </do_if>
+              <do_elseif value="@$ge.job == @$gJ.$s">
+                <set_value name="$gHaveS" operation="add"/>
+              </do_elseif>
+            </do_for_each>
+            <!-- a restock still queued or running: don't stack another one -->
+            <set_value name="$gRestocking" exact="false"/>
+            <do_for_each name="$gOrd" in="$gLead.orders">
+              <do_if value="$gOrd.id == 'RestockSubordinates'">
+                <set_value name="$gRestocking" exact="true"/>
+                <break/>
+              </do_if>
+            </do_for_each>
+            <do_if value="not $gRestocking and (not @$gS.$l2.isoperational or $gHaveM lt @global.$ATF_Safety.$GuardMediumWing or $gHaveS lt @global.$ATF_Safety.$GuardSmallWing)">
+              <signal_objects object="$gLead" param="'resupply'" param2="[false]" param3="0"/>
+              <set_value name="$gS.$resupplyAt" exact="player.age"/>
+              <set_value name="global.$ATF_Safety.$Stats.$GuardResupplySignals" exact="@global.$ATF_Safety.$Stats.$GuardResupplySignals + 1"/>
+            </do_if>
+            <remove_value name="$gHaveM"/>
+            <remove_value name="$gHaveS"/>
+            <remove_value name="$gRestocking"/>
+            <remove_value name="$gOrd"/>
+          </do_if>
+        </do_if>
+        <remove_value name="$gChanged"/>
+        <remove_value name="$gCurDanger"/>
+        <remove_value name="$ge"/>
+        <remove_value name="$gi"/>
+        <remove_value name="$do_cv"/>
+        <remove_value name="$do_station"/>
+        <remove_value name="$do_has"/>
       </actions>
     </library>
 
@@ -894,6 +1049,43 @@
     <!-- Cues                                                                            -->
     <!-- ============================================================================== -->
 
+    <!-- Metrics hook: signalled once per F2 attempt (CVFaction) with param table[$faction, $ok,
+         $reason = 'spawned' / 'nostation' / 'refused' / 'spawnfailed', $ship, $site (the build
+         module), $station (spawn station, null for a sector spawn), $sector (spawn sector or null)].
+         Nothing in the core listens; the metrics probe uses event_cue_signalled on this cue. -->
+    <cue name="CVSpawnLog" instantiate="true">
+      <conditions>
+        <event_cue_signalled/>
+      </conditions>
+    </cue>
+
+    <!-- Trader anchors: the mod's sector energy-trader jobs (mod_templates/jobs.xml atf_xenon_*_trader_*) must
+         trade around their own sector. TradeRoutine's range defaults to the ship's jobmainsector or else the
+         sector it was created in (aiscripts/order.trade.routine.xml ~10), and a replacement built at a distant
+         shipyard was seen anchored at that shipyard's sector. So when such a ship enters service, set its
+         default TradeRoutine range to the job's sector (the same edit vanilla makes with edit_order_param).
+         A root cue, so it also runs in saves made before it existed; it never touches other jobs. -->
+    <cue name="ATF_TraderAnchor" instantiate="true">
+      <conditions>
+        <event_job_ship_activated/>
+        <check_value value="@event.param.job and ['atf_xenon_bor_trader_m_energy_602', 'atf_xenon_bor_trader_m_energy_603', 'atf_xenon_bor_trader_m_energy_609', 'atf_xenon_tml_trader_m_energy_705'].indexof.{event.param.job}"/>
+      </conditions>
+      <delay exact="2s" comment="let the job engine create the default order first"/>
+      <actions>
+        <set_value name="$ta_ship" exact="event.param"/>
+        <set_value name="$ta_macro" exact="if $ta_ship.job == 'atf_xenon_bor_trader_m_energy_602' then macro.cluster_602_sector001_macro
+                   else if $ta_ship.job == 'atf_xenon_bor_trader_m_energy_603' then macro.cluster_603_sector001_macro
+                   else if $ta_ship.job == 'atf_xenon_bor_trader_m_energy_609' then macro.cluster_609_sector001_macro
+                   else macro.cluster_705_sector001_macro"/>
+        <find_sector name="$ta_sector" macro="$ta_macro"/>
+        <set_value name="$ta_order" exact="@$ta_ship.defaultorder"/>
+        <do_if value="$ta_sector and @$ta_ship.isoperational and @$ta_order.id == 'TradeRoutine' and @$ta_order.$range != $ta_sector and @$ta_order.isparameditable.range">
+          <edit_order_param order="$ta_order" param="'range'" value="$ta_sector"/>
+          <debug_text text="'After the Fall: anchored %s (%s) to %s.'.[$ta_ship.idcode, $ta_ship.job, $ta_sector.knownname]" filter="general"/>
+        </do_if>
+      </actions>
+    </cue>
+
     <cue name="Main" version="1">
       <actions>
         <create_group groupname="$CVWatch" comment="non-excluded NPC CVs, for the CV-loss nudge"/>
@@ -910,7 +1102,28 @@
           <delay exact="if @$TR_Busy then 1ms else (if @global.$ATF_Safety.$TrickleInterval then global.$ATF_Safety.$TrickleInterval else 1min)"/>
           <actions>
             <set_value name="$cfg" exact="@global.$ATF_Safety"/>
-            <set_value name="$ready" exact="@$cfg.$Enabled and $cfg.$ExcludedFactions? and @$cfg.$TrickleInterval and $cfg.$TrickleStartInside? and $cfg.$TrickleStartOutside? and $cfg.$TrickleFinishBy? and $cfg.$TrickleMinTicks?"/>
+            <!-- $TrickleEnabledSince = game time the core was last seen switched on; -1 while it is off
+                 (every tick that sees it off marks it), so the tail of a build that passed its finish
+                 time during a kill window is counted from the re-enable. Missing (new game, old save,
+                 table rebuilt) = set to now: a build already past its finish gets the full late spread -->
+            <do_if value="global.$ATF_Safety? and not @$cfg.$Enabled">
+              <set_value name="global.$ATF_Safety.$TrickleEnabledSince" exact="-1"/>
+            </do_if>
+            <do_elseif value="@$cfg.$Enabled">
+              <do_if value="not $cfg.$TrickleEnabledSince?">
+                <set_value name="global.$ATF_Safety.$TrickleEnabledSince" exact="player.age"/>
+              </do_if>
+              <do_elseif value="$cfg.$TrickleEnabledSince lt 0">
+                <set_value name="global.$ATF_Safety.$TrickleEnabledSince" exact="player.age"/>
+              </do_elseif>
+              <!-- no tick for over 3 intervals (the whole mod was disabled for a while and re-added):
+                   treat it like a re-enable, so overdue builds still get the late spread -->
+              <do_elseif value="$cfg.$TrickleLastSeen? and player.age gt $cfg.$TrickleLastSeen + 3 * (if @$cfg.$TrickleInterval then $cfg.$TrickleInterval else 900s)">
+                <set_value name="global.$ATF_Safety.$TrickleEnabledSince" exact="player.age"/>
+              </do_elseif>
+              <set_value name="global.$ATF_Safety.$TrickleLastSeen" exact="player.age"/>
+            </do_elseif>
+            <set_value name="$ready" exact="@$cfg.$Enabled and $cfg.$ExcludedFactions? and @$cfg.$TrickleInterval and $cfg.$TrickleStartInside? and $cfg.$TrickleStartOutside? and $cfg.$TrickleFinishByOutside? and $cfg.$TrickleFinishByInside? and @$cfg.$TrickleLateTicks and $cfg.$TrickleEnabledSince?"/>
             <do_if value="not $ready">
               <set_value name="$TR_Busy" exact="false"/>
               <remove_value name="$TR_List"/>
@@ -960,9 +1173,34 @@
                   <match owner="global.$ATF_Safety.$ExcludedFactions" negate="true"/>
                 </find_ship>
                 <add_to_group groupname="$CVWatch" list="$cvall"/>
+                <!-- $CVDeployed is rebuilt from this census (deployed living CVs only), which also
+                     bounds it -->
+                <set_value name="$cvdep" exact="table[]"/>
                 <do_for_each name="$do_cv" in="$cvall">
                   <include_actions ref="CVRemember"/>
+                  <!-- deployed at its site: the trip succeeded, so the site's death streak ends and a
+                       later death of this CV is not a transit death -->
+                  <do_if value="@$do_cv.isdeployedconstructionvessel">
+                    <set_value name="$cvdep.{$do_cv.seed}" exact="true"/>
+                    <do_if value="@$do_order.$station.seed and global.$ATF_Builders.$CVSiteFails.{$do_order.$station.seed}?">
+                      <remove_value name="global.$ATF_Builders.$CVSiteFails.{$do_order.$station.seed}"/>
+                    </do_if>
+                  </do_if>
                 </do_for_each>
+                <set_value name="global.$ATF_Builders.$CVDeployed" exact="$cvdep"/>
+                <remove_value name="$cvdep"/>
+                <remove_value name="$do_cv"/>
+                <remove_value name="$do_order"/>
+                <!-- unsafe build gate sweep: forget stale entries and those of vanished stations -->
+                <do_if value="@global.$ATF_Safety.$CVSiteFailForget">
+                  <do_for_each name="$sk" in="global.$ATF_Builders.$CVSiteFails.keys.list">
+                    <set_value name="$sv" exact="global.$ATF_Builders.$CVSiteFails.{$sk}"/>
+                    <do_if value="not @$sv.$site.exists or player.age gt $sv.$last + global.$ATF_Safety.$CVSiteFailForget">
+                      <remove_value name="global.$ATF_Builders.$CVSiteFails.{$sk}"/>
+                    </do_if>
+                  </do_for_each>
+                  <remove_value name="$sv"/>
+                </do_if>
                 <remove_value name="$cvall"/>
                 <find_object name="$CV_List" class="class.buildstorage" space="player.galaxy" multiple="true">
                   <match owner="global.$ATF_Safety.$ExcludedFactions" negate="true"/>
@@ -978,9 +1216,13 @@
                 <set_value name="$cbf" exact="@$cb.trueowner"/>
                 <do_if value="$cbf and $cbf != faction.player and not global.$ATF_Safety.$ExcludedFactions.indexof.{$cbf} and not $CV_Sites.{$cbf}?">
                   <set_value name="$cbm" exact="@$cb.buildmodule"/>
-                  <do_if value="$cbm and @$cbm.iswaitingforconstructionvessel and not @$cbm.constructionvessel">
+                  <!-- skip a site the unsafe build gate blocks (CVs refuse it; same test as the
+                       order.build.find.task.xml patch): the new CV is anchored at a site it can take -->
+                  <set_value name="$cbk" exact="@$cb.base.seed"/>
+                  <do_if value="$cbm and @$cbm.iswaitingforconstructionvessel and not @$cbm.constructionvessel and not ($cbk and @global.$ATF_Safety.$CVSiteFailLimit and @global.$ATF_Builders.$CVSiteFails.{$cbk}.$until gt player.age)">
                     <set_value name="$CV_Sites.{$cbf}" exact="$cbm"/>
                   </do_if>
+                  <remove_value name="$cbk"/>
                 </do_if>
               </do_all>
               <!-- pass 2 (last activation): per faction -->
@@ -1020,9 +1262,45 @@
             <event_object_order_ready group="$CVWatch"/>
           </conditions>
           <actions>
-            <do_if value="@global.$ATF_Safety.$Enabled and global.$ATF_Builders.$CVSite? and @event.object.isoperational">
+            <!-- transit starts: no longer deployed (the census sets this again once it is). Whatever
+                 the kill switch, so a stale mark cannot hide a later transit death. -->
+            <do_if value="@event.param.id == 'DeployToStation' and @global.$ATF_Builders.$CVDeployed.{event.object.seed}">
+              <remove_value name="global.$ATF_Builders.$CVDeployed.{event.object.seed}"/>
+            </do_if>
+            <!-- player-hired CVs (FindBuildTasks playeronly=true) are neither remembered nor escorted -->
+            <do_if value="@global.$ATF_Safety.$Enabled and global.$ATF_Builders.$CVSite? and @event.object.isoperational and not @event.object.defaultorder.$playeronly">
               <do_if value="@event.param.id == 'DeployToStation' and @event.param.$station.exists">
                 <set_value name="global.$ATF_Builders.$CVSite.{event.object.seed}" exact="event.param.$station"/>
+                <!-- builder guards: pick this CV for its faction's squad now, not at the next GuardCheck
+                     pass (same rules as GuardMaintain; only that faction's $ATF_Guards entry is touched) -->
+                <set_value name="$gF" exact="@event.object.trueowner"/>
+                <do_if value="$gF and $gF != faction.player and global.$ATF_Safety.$ExcludedFactions? and not global.$ATF_Safety.$ExcludedFactions.indexof.{$gF} and @global.$ATF_Safety.$GuardJobs.{$gF} and global.$ATF_Guards?">
+                  <set_value name="$gS" exact="@global.$ATF_Guards.{$gF}"/>
+                  <do_if value="$gS and @$gS.$lead.isoperational">
+                    <set_value name="$gCurDanger" exact="false"/>
+                    <do_if value="$gS.$hascv">
+                      <set_value name="$do_cv" exact="$gS.$cv"/>
+                      <set_value name="$do_station" exact="$gS.$station"/>
+                      <include_actions ref="CVHasDeployTo"/>
+                      <do_if value="not $do_has">
+                        <include_actions ref="GuardRelease"/>
+                      </do_if>
+                      <do_else>
+                        <set_value name="$gCurDanger" exact="@global.$ATF_Danger.{$gS.$station.sector}.$flag.{2} == true"/>
+                      </do_else>
+                    </do_if>
+                    <set_value name="$gCVs" exact="[event.object]"/>
+                    <include_actions ref="GuardAssign"/>
+                    <remove_value name="$gCVs"/>
+                    <remove_value name="$gCurDanger"/>
+                    <remove_value name="$do_cv"/>
+                    <remove_value name="$do_station"/>
+                    <remove_value name="$do_order"/>
+                    <remove_value name="$do_has"/>
+                  </do_if>
+                  <remove_value name="$gS"/>
+                </do_if>
+                <remove_value name="$gF"/>
               </do_if>
               <do_elseif value="@event.param.id == 'FindBuildTasks'">
                 <!-- back to searching: re-read the queue (a queued deploy may still stand) -->
@@ -1053,6 +1331,40 @@
               <set_value name="this.$Site" exact="global.$ATF_Builders.$CVSite.{this.$Seed}"/>
               <remove_value name="global.$ATF_Builders.$CVSite.{this.$Seed}"/>
             </do_if>
+            <!-- unsafe build gate: a CV lost on the way (not one that had already deployed) counts
+                 against the station it was heading for. Player-hired CVs have no $CVSite entry
+                 (CVRemember / CVOrder; a destroyed ship's default order is not readable here), so they
+                 never count -->
+            <!-- always drop the dead CV's deployed mark (whatever the gate state), so it can't leak -->
+            <set_value name="this.$WasDeployed" exact="false"/>
+            <do_if value="this.$Seed and @global.$ATF_Builders.$CVDeployed.{this.$Seed}">
+              <set_value name="this.$WasDeployed" exact="true"/>
+              <remove_value name="global.$ATF_Builders.$CVDeployed.{this.$Seed}"/>
+            </do_if>
+            <do_if value="not this.$WasDeployed and @global.$ATF_Safety.$Enabled and @this.$Site.exists and @global.$ATF_Safety.$CVSiteFailLimit and @global.$ATF_Safety.$CVSiteBlockBase and @global.$ATF_Safety.$CVSiteBlockMax">
+              <do_if value="this.$Site.seed">
+                <set_value name="$lkey" exact="this.$Site.seed"/>
+                <include_actions ref="EnsureState"/>
+                <do_if value="not global.$ATF_Builders.$CVSiteFails.{$lkey}?">
+                  <set_value name="global.$ATF_Builders.$CVSiteFails.{$lkey}" exact="table[$n = 0, $last = player.age, $until = 0, $site = this.$Site]"/>
+                </do_if>
+                <set_value name="$lf" exact="global.$ATF_Builders.$CVSiteFails.{$lkey}"/>
+                <set_value name="$lf.$n" exact="$lf.$n + 1"/>
+                <set_value name="$lf.$last" exact="player.age"/>
+                <do_if value="$lf.$n ge global.$ATF_Safety.$CVSiteFailLimit">
+                  <!-- block for Base * 2^(deaths - limit), at most Max -->
+                  <set_value name="$lw" exact="global.$ATF_Safety.$CVSiteBlockBase"/>
+                  <do_all exact="$lf.$n - global.$ATF_Safety.$CVSiteFailLimit">
+                    <set_value name="$lw" exact="[$lw * 2, global.$ATF_Safety.$CVSiteBlockMax].min"/>
+                  </do_all>
+                  <set_value name="$lf.$until" exact="player.age + [$lw, global.$ATF_Safety.$CVSiteBlockMax].min"/>
+                  <set_value name="global.$ATF_Safety.$Stats.$CVSiteBlocks" exact="@global.$ATF_Safety.$Stats.$CVSiteBlocks + 1"/>
+                </do_if>
+                <remove_value name="$lw"/>
+                <remove_value name="$lf"/>
+                <remove_value name="$lkey"/>
+              </do_if>
+            </do_if>
           </actions>
           <cues>
             <!-- 3 s later, once the build module has dropped the dead CV -->
@@ -1060,12 +1372,19 @@
               <delay exact="3s"/>
               <actions>
                 <do_if value="@global.$ATF_Safety.$Enabled and global.$ATF_Safety.$ExcludedFactions?">
-                  <!-- where it died, and the site it was heading for (if it died before reaching it) -->
+                  <!-- where it died, and the site it was heading for (if it died before reaching it).
+                       A site with a recorded death on the way (the gate's count, this death included)
+                       is not nudged, not even from the sector where the CV died: the next CV is not
+                       sent straight after the last one. The rest of that sector still is. -->
+                  <set_value name="$nSkip" exact="null"/>
+                  <do_if value="@parent.$Site.exists and @global.$ATF_Builders.$CVSiteFails.{parent.$Site.seed}.$n ge 1">
+                    <set_value name="$nSkip" exact="parent.$Site"/>
+                  </do_if>
                   <set_value name="$nSecs" exact="[]"/>
                   <do_if value="@parent.$Sector.exists">
                     <append_to_list name="$nSecs" exact="parent.$Sector"/>
                   </do_if>
-                  <do_if value="@parent.$Site.sector.exists and not $nSecs.indexof.{parent.$Site.sector}">
+                  <do_if value="not $nSkip and @parent.$Site.sector.exists and not $nSecs.indexof.{parent.$Site.sector}">
                     <append_to_list name="$nSecs" exact="parent.$Site.sector"/>
                   </do_if>
                   <do_for_each name="$nSector" in="$nSecs">
@@ -1073,6 +1392,7 @@
                   </do_for_each>
                   <remove_value name="$nSector"/>
                   <remove_value name="$nSecs"/>
+                  <remove_value name="$nSkip"/>
                 </do_if>
               </actions>
             </cue>

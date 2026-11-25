@@ -335,19 +335,26 @@ let tunables: SafetyTunable list = [
     { Key = "ClearScans"; Value = SafetyInt Tune.ClearScans }
     { Key = "Ratio"; Value = SafetyFloat Tune.Ratio }
     { Key = "MinThreat"; Value = SafetyIntList Tune.MinThreat }
-    { Key = "CohortModulus"; Value = SafetyInt Tune.CohortModulus }
-    { Key = "CohortVanillaBelow"; Value = SafetyInt Tune.CohortVanillaBelow }
-    { Key = "TierModulus"; Value = SafetyInt Tune.TierModulus }
-    { Key = "TierOneBelow"; Value = SafetyInt Tune.TierOneBelow }
+    { Key = "VerySafeShipPct"; Value = SafetyInt Tune.VerySafeShipPct }
+    { Key = "SafeShipPct"; Value = SafetyInt Tune.SafeShipPct }
+    { Key = "CohortRotationPeriod"; Value = SafetyTime Tune.CohortRotationPeriod }
     { Key = "TrickleInterval"; Value = SafetyTime Tune.TrickleInterval }
     { Key = "TrickleStartOutside"; Value = SafetyTime Tune.TrickleStartOutside }
     { Key = "TrickleStartInside"; Value = SafetyTime Tune.TrickleStartInside }
-    { Key = "TrickleFinishBy"; Value = SafetyTime Tune.TrickleFinishBy }
-    { Key = "TrickleMinTicks"; Value = SafetyInt Tune.TrickleMinTicks }
+    { Key = "TrickleFinishByOutside"; Value = SafetyTime Tune.TrickleFinishByOutside }
+    { Key = "TrickleFinishByInside"; Value = SafetyTime Tune.TrickleFinishByInside }
+    { Key = "TrickleLateTicks"; Value = SafetyInt Tune.TrickleLateTicks }
     { Key = "CVCheckInterval"; Value = SafetyTime Tune.CVCheckInterval }
     { Key = "CVCooldown"; Value = SafetyTime Tune.CVCooldown }
+    { Key = "CVSiteFailLimit"; Value = SafetyInt Tune.CVSiteFailLimit }
+    { Key = "CVSiteBlockBase"; Value = SafetyTime Tune.CVSiteBlockBase }
+    { Key = "CVSiteBlockMax"; Value = SafetyTime Tune.CVSiteBlockMax }
+    { Key = "CVSiteFailForget"; Value = SafetyTime Tune.CVSiteFailForget }
     { Key = "GuardCheckInterval"; Value = SafetyTime Tune.GuardCheckInterval }
     { Key = "GuardRespawnCooldown"; Value = SafetyTime Tune.GuardRespawnCooldown }
+    { Key = "GuardResupplyInterval"; Value = SafetyTime Tune.GuardResupplyInterval }
+    { Key = "GuardMediumWing"; Value = SafetyInt Tune.GuardMediumWing }
+    { Key = "GuardSmallWing"; Value = SafetyInt Tune.GuardSmallWing }
     { Key = "ExcludedFactions"; Value = SafetyFactionList Tune.ExcludedFactions }
 ]
 

@@ -58,15 +58,21 @@ Tunables (initial values; all from `tuning.fs`):
 | `$SweepInterval` | `3min` | time between full danger passes |
 | `$ClearTime` | `4min` | a flagged sector clears only after testing safe for this long (two passes) |
 | `$Ratio` | `1.2` | Xenon threat must exceed defender threat × Ratio |
-| `$MinThreat` | `[15, 30]` | per tier (§4.2); index 1 = tier 1 |
-| `$CohortModulus` / `$CohortVanillaBelow` | `97` / `24` | `abs(seed) % 97 lt 24` → vanilla cohort |
-| `$TierModulus` / `$TierOneBelow` | `89` / `45` | safe cohort: `abs(seed) % 89 lt 45` → tier 1, else tier 2 |
+| `$MinThreat` | `[15, 50]` | per tier (§4.2); index 1 = tier 1. The tier-2 flag also drives the builders' danger checks (CV and guard spawn station §6, escort eligibility §7) |
+| `$VerySafeShipPct` / `$SafeShipPct` | `40` / `25` | percent of NPC traders and miners in tier 1 ('very safe') / tier 2 ('safe'); the rest (35 %) is the vanilla control group (§4.1) |
+| `$CohortRotationPeriod` | `10h` | one full rotation of the offset (tick = period / 100, 6 min, at least 1 s); `0`, negative or missing disables rotation (the cue polls every minute) |
 | `$TrickleInterval` | `15min` | F1 tick |
-| `$TrickleStartOutside` / `$TrickleStartInside` | `90min` / `3h` | build age before F1 starts (outside / inside own territory) |
-| `$TrickleFinishBy` | `4h` | build age by which F1 aims to have delivered everything |
+| `$TrickleStartOutside` / `$TrickleStartInside` | `8h` / `8h` | build age before F1 starts (outside / inside own territory) |
+| `$TrickleFinishByOutside` / `$TrickleFinishByInside` | `12h` / `12h` | build age by which F1 aims to have delivered everything (outside / inside own territory); vanilla removes a requested factory whose construction has not started 15 h after the request, so F1 finishes well before that and leaves time for a CV |
+| `$TrickleLateTicks` | `8` | after FinishBy (or after the core was last switched on) the rest arrives over this many ticks, about 1/N of the need per tick |
 | `$CVCheckInterval` | `5min` | F2 check |
 | `$CVCooldown` | `15min` | minimum time between two F2 spawns for one faction |
+| `$CVSiteFailLimit` | `3` | consecutive CV deaths on the way to one build station before the station is blocked (§6.1) |
+| `$CVSiteBlockBase` / `$CVSiteBlockMax` | `30min` / `1h` | block length from the limit-th death: `min(Base * 2^(deaths - limit), Max)` after the last death |
+| `$CVSiteFailForget` | `6h` | a site's death count is forgotten this long after its last death |
 | `$GuardCheckInterval` | `2min` | B2 assign/release/respawn check |
+| `$GuardResupplyInterval` | `30min` | min time between two vanilla `resupply` signals to one faction's squad leader (0 = off) |
+| `$GuardMediumWing` / `$GuardSmallWing` | `4` / `12` | M / S wing sizes (same values as the jobs' quotas); the resupply check compares the live escorts against them |
 | `$ExcludedFactions` | list above | |
 | `$RingTriples` | table, 12 keys (one per ring sector), each with 2 neighbour pairs | `$RingTriples.{$B}` = list of `[A, C]` sector pairs (sectors resolved at init from macros) |
 | `$GuardJobs` | table | `$GuardJobs.{faction}` = `table[$lead=…, $l2=…, $m=…, $s=…]` job ids (§7) |
@@ -83,7 +89,7 @@ Runtime state (written by core scripts):
 `$FilterDroppedRoute`, `$FilterHighwayCovered`, `$FilterInDanger`, `$FilterNoSafeWork`, `$HookMissing`,
 `$RouteCacheHits`, `$RouteCacheMisses`, `$TrickleTicks`,
 `$TrickleWaresAdded`, `$CVSpawns`, `$CVSpawnFailed`, `$GuardSquadsSpawned`, `$GuardAssigned`,
-`$GuardReleased`, `$GuardPromoted`, `$GuardSquadsLost`. Per-faction detail where useful as
+`$CVSiteBlocks`, `$GuardReleased`, `$GuardPromoted`, `$GuardSquadsLost`, `$GuardResupplySignals`. Per-faction detail where useful as
 `$Stats.{faction}.$Key` (faction object as table key).
 
 ## 3. Danger map (`md/atf_danger.xml`)
@@ -115,10 +121,20 @@ Runtime state (written by core scripts):
 
 **4.1 Pass-through** (return `$spaces` unchanged, count `$FilterPassThrough`) unless all hold:
 `@global.$ATF_Safety.$Enabled`; ship owner not in `$ExcludedFactions` and not player-owned;
-`primarypurpose` is trade or mine; ship is a job ship; **not** vanilla cohort
-(`abs(seed) % 97 lt 24`); commander is not a build storage.
+`primarypurpose` is trade or mine; ship is a job ship; **not** vanilla cohort; commander is not a build storage.
+Cohort slot (a percentage): `slot = (abs(seed) % 100 + $CohortOffset) % 100`. `slot lt $VerySafeShipPct` → tier 1
+('very safe'); else `slot lt $VerySafeShipPct + $SafeShipPct` → tier 2 ('safe'); else vanilla (35 % by default).
+`$CohortOffset` is mod state (not a tunable, so a load does not reset it; missing = 0), advanced by 1 mod 100
+every `$CohortRotationPeriod / 100` by `ATF_CohortRotate` in `md/atf_danger.xml`; rotation pauses while
+`$Enabled` is false (the cue keeps polling every period / 100). Each tick changes the cohort or tier of about
+3 % of ships: one slot decides both, so three slot boundaries move (39→40 tier 1→2, 64→65 tier 2→vanilla,
+99→0 vanilla→tier 1 with the default 40/25 split). The shares stay near their targets despite survivorship
+(vanilla ships die faster). The modulus is
+taken before the addition so it cannot overflow. (Until 2026-11-23: `% 97 lt 24` for vanilla plus a separate
+fixed `% 89 lt 45` tier hash.)
 
-**4.2 Tier:** `abs(seed) % 89 lt 45` → tier 1 (MinThreat 15) else tier 2 (MinThreat 30).
+**4.2 Tier:** from the cohort slot (4.1): tier 1 (MinThreat 15) for the first `$VerySafeShipPct` slots, tier 2
+(MinThreat 50) for the next `$SafeShipPct`.
 
 **4.3 Sector safe for ship** (owner F, tier i):
 1. `sector.owner == F` → **safe, always** (own territory, however many Xenon).
@@ -146,10 +162,19 @@ excluded, whose build processor `iswaitingforresources`:
 - age = the current build's age (`buildprocessor.build.age`; skip if unknown).
 - **inside** = site sector's true owner == storage's true owner. Re-evaluated every tick.
 - start = inside ? `$TrickleStartInside` : `$TrickleStartOutside`. If age lt start → nothing.
-- ticks left = max(1, ceil((`$TrickleFinishBy` − age) / `$TrickleInterval`)).
+- finish = inside ? `$TrickleFinishByInside` : `$TrickleFinishByOutside`.
+- age lt finish: ticks left = max(1, ceil((finish − age) / `$TrickleInterval`)).
+- age ge finish (the tail): lateStart = max(buildStart + finish, `$TrickleEnabledSince`), buildStart = player.age −
+  age; k = floor((player.age − lateStart) / `$TrickleInterval`); ticks left = max(1, `$TrickleLateTicks` − k).
+  The per-tick amount stays about 1/N of the need at the tail start and everything is in after N ticks.
+  `$TrickleEnabledSince` (global.$ATF_Safety) is kept by the Trickle cue: −1 on a tick that sees the kill switch
+  off, player.age on the first tick that sees it on again (or when missing: new game, old save), so a build that
+  passed its finish during a kill window is not filled in one go on re-enable. **Gap rule:** every tick that sees
+  the core on writes `$TrickleLastSeen = player.age`; a tick more than 3 × `$TrickleInterval` after the last one
+  (the whole mod was removed for a while and re-added) also resets `$TrickleEnabledSince` to now.
 - for every ware in `neededsequenceresources.list` (read directly): add
   `ceil(need / ticksleft)`, never more than the current remaining need (`add_cargo` has no cap).
-- Stateless: nothing is stored per storage.
+- Stateless per storage: only the globals `$TrickleEnabledSince` and `$TrickleLastSeen` are stored.
 
 ## 6. F2 CV failsafe (`atf_builders.xml`)
 
@@ -161,12 +186,44 @@ size=class.ship_xl`) that is not excluded:
 - last F2 spawn for F at least `$CVCooldown` ago.
 → `request_job_ship` (builder job, requester = the safe spawn sector) then `spawn_waiting_job_ship`
 docked at F's shipyard, wharf or trade station in an F-owned sector that is safe (tier 2 rule, §4.3 step 3),
-nearest to the site; fallback `sector=` + `<safepos>` in F's nearest owned safe sector. Probe 3 showed no
+nearest to the site (the anchor site is F's first waiting site that the unsafe build gate, §6.1, does not block;
+a faction whose only waiting sites are blocked gets no CV); fallback `sector=` + `<safepos>` in F's nearest owned safe sector. Probe 3 showed no
 `activate_waiting_job_ship` is needed. Count `$CVSpawns` / `$CVSpawnFailed`.
 
 **CV-loss nudge:** when a CV of a non-excluded faction is destroyed while deployed at a build module,
 signal the vanilla request immediately (`signal_objects 'request construction vessel'` to that faction's
 undeployed CVs in range, as `build.buildstorage.xml:194–233` does), so the site does not sleep 30–40 min.
+
+### 6.1 Unsafe build gate (CV site gate)
+
+CVs that keep dying on the way to one build make that build unsafe. `$ATF_Builders.$CVSiteFails.{station seed}` =
+`table[$n, $last, $until, $site]` (keyed by the station's seed: a destroyed object is no table key).
+- **Count:** `CVLost` adds one death to the station the dead CV was heading for (its remembered
+  `DeployToStation` target, `$CVSite`), unless the CV had already deployed (`$CVDeployed`). Player-hired CVs
+  (default order `FindBuildTasks playeronly=true`) are never remembered in `$CVSite` (a destroyed ship's default
+  order is unreadable), so their deaths never count; they are not escorted either (§7).
+- **Reset:** the 5-minute CV census (`CVCheck`) removes a site's entry when one of its CVs
+  `isdeployedconstructionvessel` there. `$CVDeployed` is **rebuilt** from each census (deployed living CVs
+  only, which also bounds it); `CVOrder` clears a CV's mark when its next `DeployToStation` becomes ready,
+  whatever the kill switch, and `CVLost` always drops a dead CV's mark.
+- **Forget:** entries older than `$CVSiteFailForget` since the last death, or whose station no longer
+  exists, are swept in the same census.
+- **Gate:** from `$CVSiteFailLimit` deaths, `$until = last + min($CVSiteBlockBase * 2^(deaths - limit), $CVSiteBlockMax)`
+  (each death at or past the limit extends it and counts `$Stats.$CVSiteBlocks`). A diff patch of vanilla
+  `aiscripts/order.build.find.task.xml`, handler `Requested for build`, adds a `check_value` just before the
+  handler answers `$construction_vessel_response = true`: refuse while the gate is enabled and
+  `player.age < $until` for the requesting build module's station (`event.param2.buildstorage.base`, the same
+  station the CV's `DeployToStation` order targets). `$CVSiteFailLimit` `0` or missing turns the gate off
+  (no counting in `CVLost`, no refusals). Every read is guarded with `@`, so a missing table passes (fail-open).
+  Refusals are not counted (no cheap counter write from the aiscript condition list). Player-owned CVs and
+  player-owned builds are never refused. A dead CV's `$CVDeployed` mark is always removed, whatever the gate state.
+- **Why a time gate:** a per-request random rejection fails, because a build storage polls the CVs of its sector
+  in turn every 1-2 minutes: each request is another chance and the site is eventually accepted anyway. A time
+  gate admits at most one CV per window (30 min first, at most 1 h), however many requests arrive.
+- **F2:** the failsafe never anchors a new CV at a blocked site (§6).
+- **Nudge:** the CV-loss nudge skips the dead CV's target station once it has a recorded death
+  (`$CVSiteFails.{seed}.$n ge 1`, this death included), also when the CV died in that sector; the rest of the
+  sector where it died is still nudged. With the gate off nothing is recorded and the target is nudged as before.
 
 ## 7. B2 builder guards
 
@@ -191,12 +248,43 @@ Ship `<select>` per faction copied from that faction's own vanilla military jobs
   verify). Count `$GuardPromoted`.
 - **Both L dead:** the squad is lost (`$GuardSquadsLost`); spawn a new one (above). Leftover escorts are
   left to vanilla (they expire).
-- **Assign:** a CV of F with a `DeployToStation` order to a site whose sector is **not owned by F**, or is
-  dangerous by the tier-2 rule → if F's squad is idle, give the leader `Escort` on the CV
+- **Assign (user decision 2026-11-24):** a CV of F with a `DeployToStation` order to a build site, **whoever
+  owns the station** (own sites, pirate bases, other factions' contracts), whose sector is **flagged dangerous
+  for tier 2** by the danger map (`@global.$ATF_Danger.{sector}.$flag.{2}`; Xenon/Kha'ak-owned and
+  Xenon-contested sectors are always flagged) → give F's squad leader `Escort` on the CV. CVs going to safe
+  own or allied (or any unflagged) sectors are **not** escorted. Player-hired CVs (`defaultorder.$playeronly`)
+  are never escorted.
+  *Exception (user decision 2026-11-23):* never escort into a sector owned by an NPC faction hostile to F
+  (`F.hasrelation.enemy`; Xenon, Kha'ak, player and ownerless sectors are not exempted). The guards protect
+  against Xenon, not NPC wars: escorting a CV that builds, e.g., a defence station in enemy space would change
+  cross-faction invasions. Ownership is `sector.owner`, as in the filter (§4.3) and the danger map.
   (`set_object_commander` leader → CV, `assignment.defence`, + `create_order 'Escort'`, as probe 8 did).
-  One squad per faction, so at most one escorted CV per faction.
+  One squad per faction, so at most one escorted CV per faction. The first eligible CV is taken; a flagged
+  assignment is never replaced. An assignment whose site is no longer flagged (the flag cleared since, or
+  made by an earlier version) may be replaced by an eligible CV.
+  *Immediately:* `GuardAssign` is a library shared by the 2-minute pass (all of F's CVs) and by the `CVOrder`
+  cue, which runs it for the one CV the moment its `DeployToStation` order is ready, so the squad is on the CV
+  from the start of the transit and not up to `$GuardCheckInterval` later. Same rules (one squad per faction,
+  replacement rule above, kill switch, excluded factions); only F's own `$ATF_Guards` entry is written and the
+  2-minute pass's busy state is untouched.
+- **Stay on the mission (user decision 2026-11-24):** on assignment (both paths) and on every 2-minute pass while
+  assigned, the leader's queued or running orders that would pull it away are cancelled: `RestockSubordinates`
+  and `Repair` (created by `interrupt.restock.xml`), `Resupply` (ammo, created by the fight scripts) and `Equip`.
+  An order in its critical state cannot be cancelled and is retried next pass. The escort stays with the CV
+  until the assignment ends; reinforcement happens only while unassigned (below).
 - **Release** when the CV is destroyed or no longer has a `DeployToStation` order: `remove_object_commander`
   on the leader, then `activate_job_ship_orders` (back to its patrol). Count `$GuardReleased`.
+- **Reinforce a short squad (vanilla resupply):** lead alive, squad short (L2 dead, or fewer than
+  `$GuardMediumWing` M / `$GuardSmallWing` S), **not** escorting a CV, `$Enabled`, the faction `doesresupply`, and
+  `$GuardResupplyInterval` (per faction, `$gS.$resupplyAt`) elapsed → `signal_objects leader param='resupply'
+  param2=[false] param3=0` (the form of `order.mining.routine.xml:710`). `interrupt.restock.xml` (ResupplyHandler)
+  then creates `RestockSubordinates` on the leader (`:1100`, job ships only, when `get_subordinate_macro` finds a
+  missing subordinate); `order.restock.subordinates.xml` adopts orphaned job ships in range, else flies the leader to
+  a friendly shipyard, requests the builds and waits (in the shipyard zone) until they finish; the built ships
+  become the leader's subordinates and the escort-list code adopts them by job id. Count `$GuardResupplySignals`.
+  Escort duty is primary: while assigned, the leader's restock / repair / resupply / equip orders are cancelled
+  (above); the cooldown prevents re-signalling at once after the assignment ends. A squad that is lost
+  entirely is still respawned by the MD (last-ditch).
 - **No cohorts for CVs**; B1 (refusing outgunned sites) is **not built**.
 
 ## 8. Builder quality
@@ -218,7 +306,10 @@ Read-only except the kill switch. Writes `logs/atf_probe_metrics/*.csv` + `summa
   or docked mid-trade) or idle; by cohort and tier.
 - **Station stock health:** every 30 min, every NPC station: product and input ware stock as a share of
   storage capacity.
-- **Build storages / CVs:** waiting states, time to CV, completions, abandonments; F1 wares added; F2 spawns.
+- **Build storages / CVs:** waiting states, time to CV, completions, abandonments; F1 wares added; F2 spawns:
+  one `cvspawns.csv` row per attempt (result, CV, site, spawn station, jumps), from the core's
+  `md.ATF_Builders.CVSpawnLog` signal; the analyser follows each spawned CV to its site order, deployment,
+  the site finishing, or its loss.
 - **Guards:** squad state per faction, assignments, CV survival with/without escort, promotions, losses.
 - **Danger map:** flagged sectors per pass, flips, pass duration; danger flags at every loss.
 - **Territory:** hourly per faction sectors owned/contested, defence stations, stations completed; every
@@ -244,17 +335,17 @@ These override the sections above.
 - **Hook (§4):** `result="$atf_spaces"`; copy it into `$spaces` only when it is a non-empty list; remove the variable afterwards. Pass `mingatedistance` and `maxgatedistance` to the filter too.
 - **Filter (§4):** fallbacks honour the caller's bounds (anchor only when `mingatedistance le 0`; the nearest-safe search never beyond `maxgatedistance`). `remove_value $path` before each `get_jump_path`; an empty path is not cached as safe (treat as "unknown": keep the candidate, do not cache).
 - **Faction lookups (init):** every DLC faction is looked up with `@faction.x` and skipped when null (excluded list, `$GuardJobs`, `$CVJobs`).
-- **New tunables:** `$ClearScans` (2), `$GuardRespawnCooldown` (30 min, minimum time between losing a squad and spawning the next for that faction), `$TrickleMinTicks` (4: a build already past `$TrickleFinishBy` is spread over at least this many ticks, e.g. after installing into an old save or after the kill window).
+- **New tunables:** `$ClearScans` (2), `$GuardRespawnCooldown` (30 min, minimum time between losing a squad and spawning the next for that faction), `$TrickleLateTicks` (replaced `$TrickleMinTicks`; 8: the rest of a build past its FinishBy arrives over this many ticks, about 1/N per tick, also after installing into an old save or after the kill window).
 - **`$CVJobs.{faction}` (init):** list of the faction's NPC builder job ids for F2, excluding `*_playeronly` jobs, non-focused first.
 - **Guard jobs:** the lead job is **active** with `<quota galaxy="0" maxgalaxy="1"/>` (vanilla's MD-requested job pattern, e.g. `argon_staticdefense_engineer_m`), so the engine never builds it but `request_job_ship` accepts it. Every guard job has a name (fall back to generic role texts). Boron S select excludes scouts.
-- **F2 (§6):** "owns a CV" counts living CVs of the faction's NPC builder jobs (not `_playeronly`) and waiting job ships **only while a build for them is actually processing** (queued-forever waiting ships do not count). Spawn only from `$CVJobs`. Request with `requester` = the site's sector and `zone` near the site's sector (so FindBuildTasks range is anchored at the site); spawn location unchanged (own safe station nearest the site).
+- **F2 (§6):** "owns a CV" counts living CVs of the faction's NPC builder jobs and waiting job ships **only while a build for them is actually processing** (queued-forever waiting ships do not count). **Player-reserved CVs never count:** vanilla gives every faction two `*_playeronly` CVs (default order FindBuildTasks with `playeronly=true`, they only answer player-owned build requests), so a faction with only those has no usable constructor and gets one. They are recognised by the order param (`defaultorder.$playeronly`, checked first in `CVCounts`, so DLC jobs and commandeered ships are covered too); `$CVJobs` never contains them, so F2 never spawns one. Spawn only from `$CVJobs`. Request with `requester` = the site's sector and `zone` near the site's sector (so FindBuildTasks range is anchored at the site); spawn location unchanged (own safe station nearest the site).
 - **B2 (§7):**
   - After attaching escorts call `organise_job_ship_subordinates commander=<leader>`. Request the leader with `zone=` in its home sector.
   - **Leader lost:** spawn a **replacement leader** at once (free) and re-attach the L2 and all escorts to it, overriding any engine promotion (user preference: leaders are always spawned, never built; losses reinforced). Squad lost (lead and L2 both dead) → new full squad, no earlier than `$GuardRespawnCooldown` after the loss.
-  - **Assign** only for build sites whose station is owned by F (never player or other factions' builds), and only when the site sector is not owned by F or is dangerous (tier 2). A dangerous candidate pre-empts a non-dangerous assignment.
+  - **Assign:** superseded by §7 (2026-11-24): any station owner, only when the site sector is flagged dangerous for tier 2, never into a hostile NPC faction's sector, never a player-hired CV.
   - **Release** when the CV is destroyed or no longer has a `DeployToStation` order **to the assigned station** (store it at assignment).
   - **Kill switch:** when `$Enabled` is false, release every assignment once (guards back to patrol); do not assign or spawn while false.
-- **CV-loss nudge (§6):** also nudge the CV's assigned site (from its DeployToStation order) when the CV dies before reaching it.
+- **CV-loss nudge (§6):** also nudge the CV's assigned site (from its DeployToStation order) when the CV dies before reaching it, unless that site has a recorded death (§6.1).
 
 ## 12. Filter fallbacks replaced (user decision 2026-11-22)
 

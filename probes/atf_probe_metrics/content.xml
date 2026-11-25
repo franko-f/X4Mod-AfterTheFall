@@ -5,4 +5,6 @@
 <content id="atf_probe_metrics" name="ATF probe: economy safety metrics" author="Franko F" version="100" date="2026-11-22" save="0" enabled="1" sync="false"
     description="Debug measurement for the After the Fall economy-safety v1 test run. Writes CSV files to the game's logs/atf_probe_metrics folder (needs -scriptlogfiles). Turns the core economy safety off between game age 4:00 and 5:00.">
   <dependency version="900"/>
+  <!-- load after the core: CVSpawnLogged listens to md.ATF_Builders.CVSpawnLog -->
+  <dependency id="ws_3306781107" optional="true" name="After the Fall"/>
 </content>

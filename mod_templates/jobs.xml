@@ -302,6 +302,399 @@ Lets add a little excitement to the terrans day, and stop them steamrolling thro
       </subordinates>
     </job>
 
+<!-- Boron DLC area. The Boron DLC defines no Xenon jobs, and the vanilla ones are matchextension=true, so they never
+     use Boron (cluster_60x) locations. The Boron area is split by the Boron-held Kingdom End (606) / Rolk's Demise (607);
+     Xenon holds the sectors either side. Give the two sides a few fleets: a large and a small in Menelaus' Oasis (609),
+     and a large and a small centred on Ocean of Fantasy (604). Modelled on the Split/Terran jobs; as with all the jobs
+     in this file, matchextension="false" and buildatshipyard="true" (ships are built at any Xenon shipyard/wharf
+     and fly to the sector). These four jobs are DRAFTABLE (see the DRAFTABLE note above the atf_xenon_draft_* jobs,
+     the last section of this file).
+     DLC-area jobs have to live here in the core file: nested extension libraries are ignored. -->
+
+  <!-- Boron space is job-exclusive to the Boron DLC (mapdefaults extensionexclusivejobs); the mod clears that flag on
+       these four Xenon-held clusters in libraries/mapdefaults.xml, otherwise none of these jobs could spawn. -->
+  <!-- Menelaus' Oasis: large. A carrier with a destroyer wing. -->
+  <job id="atf_xenon_bor_carrier_xl_menelaus" name="{20204,3801}" comment="one">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="Patrol" default="true">
+        <param name="range" value="class.zone"/>
+      </order>
+    </orders>
+    <category faction="xenon" tags="[factionlogic, military, carrier]" size="ship_xl"/>
+    <quota galaxy="1"/>
+    <location class="sector" macro="Cluster_609_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <select faction="xenon" tags="[military, carrier]" size="ship_xl"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+    <subordinates>
+      <subordinate job="xenon_destroyer_escort_xl" assignment="attack"/>
+    </subordinates>
+  </job>
+
+  <!-- Menelaus' Oasis: small. Fighter patrol groups. -->
+  <job id="atf_xenon_bor_fighter_s_menelaus" name="{20204,3401}" comment="asymmetrical">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="Patrol" default="true">
+        <param name="range" value="class.sector"/>
+      </order>
+    </orders>
+    <category faction="xenon" tags="[factionlogic, military, fighter]" size="ship_s"/>
+    <quota cluster="2" sector="2"/>
+    <location class="sector" macro="Cluster_609_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <select faction="xenon" tags="[fighter, heavy]" size="ship_s"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.6"/>
+        </quality>
+      </loadout>
+    </ship>
+    <subordinates>
+      <subordinate job="xenon_fighter_escort_s_patrol"/>
+    </subordinates>
+  </job>
+
+  <!-- Ocean of Fantasy: large. An I-class destroyer with frigate escorts. -->
+  <job id="atf_xenon_bor_destroyer_xl_ocean_of_fantasy" name="{20204,3801}" comment="compression">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="Patrol" default="true">
+        <param name="range" value="class.zone"/>
+      </order>
+    </orders>
+    <category faction="xenon" tags="[factionlogic, military, destroyer]" size="ship_xl"/>
+    <quota galaxy="1"/>
+    <location class="sector" macro="Cluster_604_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <select faction="xenon" tags="[military, destroyer]" size="ship_xl"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+    <subordinates>
+      <subordinate job="xenon_frigate_escort_m"/>
+    </subordinates>
+  </job>
+
+  <!-- Ocean of Fantasy: small. Frigate patrols with fighter escorts. -->
+  <job id="atf_xenon_bor_frigate_m_ocean_of_fantasy" name="{20204,3401}" comment="asymmetrical">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="Patrol" default="true">
+        <param name="range" value="class.sector"/>
+      </order>
+    </orders>
+    <category faction="xenon" tags="[factionlogic, military, frigate]" size="ship_m"/>
+    <quota cluster="2" sector="2"/>
+    <location class="sector" macro="Cluster_604_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <select faction="xenon" tags="[military, medium]" size="ship_m"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+    <subordinates>
+      <subordinate job="xenon_frigate_escort_m"/>
+    </subordinates>
+  </job>
+
+  <!-- Barren Shores: Boron DLC has no Xenon economy jobs, and the base-game energy trader only serves base-game
+       sectors (matchextension), so nothing carried energy cells to the Xenon wharfs. Modelled on xenon_free_trader_m_energy_spl.
+       Miners are already covered by xenon_free_miner_m_mineral_local (stationtype wharf, matchextension false). -->
+  <job id="atf_xenon_bor_trader_m_energy_602" name="{20204,4801}">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="TradeRoutine" default="true">
+        <param name="minbuy" value="0"/>
+        <param name="maxbuy" value="2"/>
+        <param name="minsell" value="0"/>
+        <param name="maxsell" value="2"/>
+      </order>
+    </orders>
+    <basket basket="energycells"/>
+    <category faction="xenon" tags="[factionlogic, freighter, trader]" size="ship_m"/>
+    <quota galaxy="4" sector="4"/>
+    <location class="sector" macro="Cluster_602_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <!-- use miner ship for energy transport -->
+      <select faction="xenon" tags="[miner, solid]" size="ship_m"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+  </job>
+
+  <!-- Great Reef: Boron DLC has no Xenon economy jobs, and the base-game energy trader only serves base-game
+       sectors (matchextension), so nothing carried energy cells to the Xenon wharfs. Modelled on xenon_free_trader_m_energy_spl.
+       Miners are already covered by xenon_free_miner_m_mineral_local (stationtype wharf, matchextension false). -->
+  <job id="atf_xenon_bor_trader_m_energy_603" name="{20204,4801}">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="TradeRoutine" default="true">
+        <param name="minbuy" value="0"/>
+        <param name="maxbuy" value="2"/>
+        <param name="minsell" value="0"/>
+        <param name="maxsell" value="2"/>
+      </order>
+    </orders>
+    <basket basket="energycells"/>
+    <category faction="xenon" tags="[factionlogic, freighter, trader]" size="ship_m"/>
+    <quota galaxy="4" sector="4"/>
+    <location class="sector" macro="Cluster_603_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <!-- use miner ship for energy transport -->
+      <select faction="xenon" tags="[miner, solid]" size="ship_m"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+  </job>
+
+  <!-- Menelaus' Oasis: Boron DLC has no Xenon economy jobs, and the base-game energy trader only serves base-game
+       sectors (matchextension), so nothing carried energy cells to the Xenon wharfs. Modelled on xenon_free_trader_m_energy_spl.
+       Miners are already covered by xenon_free_miner_m_mineral_local (stationtype wharf, matchextension false). -->
+  <job id="atf_xenon_bor_trader_m_energy_609" name="{20204,4801}">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="TradeRoutine" default="true">
+        <param name="minbuy" value="0"/>
+        <param name="maxbuy" value="2"/>
+        <param name="minsell" value="0"/>
+        <param name="maxsell" value="2"/>
+      </order>
+    </orders>
+    <basket basket="energycells"/>
+    <category faction="xenon" tags="[factionlogic, freighter, trader]" size="ship_m"/>
+    <quota galaxy="4" sector="4"/>
+    <location class="sector" macro="Cluster_609_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <!-- use miner ship for energy transport -->
+      <select faction="xenon" tags="[miner, solid]" size="ship_m"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+  </job>
+
+  <!-- Nopileos' Memorial (Timelines DLC): same gap as Boron space. The Timelines DLC has no Xenon economy jobs, the base,
+       Split and Terran energy traders only spawn in their own extension's sectors, and the sector's only gate leads to
+       ownerless Cluster_706, so nothing reliably carried energy cells to the mod's Xenon wharf and solar there. -->
+  <job id="atf_xenon_tml_trader_m_energy_705" name="{20204,4801}">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="TradeRoutine" default="true">
+        <param name="minbuy" value="0"/>
+        <param name="maxbuy" value="2"/>
+        <param name="minsell" value="0"/>
+        <param name="maxsell" value="2"/>
+      </order>
+    </orders>
+    <basket basket="energycells"/>
+    <category faction="xenon" tags="[factionlogic, freighter, trader]" size="ship_m"/>
+    <quota galaxy="4" sector="4"/>
+    <location class="sector" macro="Cluster_705_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <!-- use miner ship for energy transport -->
+      <select faction="xenon" tags="[miner, solid]" size="ship_m"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+  </job>
+
+  <!-- Long-range Xenon energy traders: 10 ships with a 30-jump buy/sell range (the whole map; vanilla smuggler jobs
+       use 30 the same way). They service solars that the random god placement leaves with no Xenon yard within
+       the regular traders' 2 jumps: such a solar fills up, its price falls to the minimum, and these traders buy
+       there and sell to the best-paying (driest) yard anywhere. Spawn anywhere in Xenon space. -->
+  <job id="atf_xenon_trader_m_energy_longrange" name="{20204,4801}">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="TradeRoutine" default="true">
+        <param name="minbuy" value="0"/>
+        <param name="maxbuy" value="30"/>
+        <param name="minsell" value="0"/>
+        <param name="maxsell" value="30"/>
+      </order>
+    </orders>
+    <basket basket="energycells"/>
+    <category faction="xenon" tags="[factionlogic, freighter, trader]" size="ship_m"/>
+    <quota galaxy="10"/>
+    <location class="galaxy" macro="xu_ep2_universe_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <!-- use miner ship for energy transport -->
+      <select faction="xenon" tags="[miner, solid]" size="ship_m"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+  </job>
+
+
+  <!-- DRAFTABLE Xenon jobs. Unlike the guard/bottleneck jobs above (commandeerable="false", no factionlogic tag, which
+       stay put as static defence), the jobs below are commandeerable="true" with factionlogic+military category tags.
+       That is what the Xenon invasion goals (md/factiongoal_invade_space.xml, factionsubgoal_defendarea.xml) look for
+       when they recruit ships for an attack: without enough draftable ships invasions starve. Drafted ships leave
+       their patrol but still count against their job's quota, so the job only builds a replacement (at a Xenon
+       shipyard/wharf) once a drafted ship is destroyed. Locations are sectors that are Xenon-owned at game start
+       (a job location with faction xenon relation self only spawns in Xenon-owned sectors). -->
+
+  <!-- Family Kritt (next to neutral Family Zhin, which starts unowned and so cannot host a Xenon job): XL destroyer fleet with escorts, spearhead against Split. -->
+  <job id="atf_xenon_draft_xl_destroyer_family_kritt" name="{20204,3801}" comment="compression">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="Patrol" default="true">
+        <param name="range" value="class.zone"/>
+      </order>
+    </orders>
+    <category faction="xenon" tags="[factionlogic, military, destroyer]" size="ship_xl"/>
+    <quota galaxy="1" sector="1"/>
+    <location class="sector" macro="Cluster_402_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <select faction="xenon" tags="[military, destroyer]" size="ship_xl"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+    <subordinates>
+      <subordinate job="xenon_frigate_escort_m"/>
+      <subordinate job="xenon_destroyer_escort_xl_single"/>
+    </subordinates>
+  </job>
+
+  <!-- Uranus: XL carrier with a destroyer wing (Xenon shipyard in the sector builds it). -->
+  <job id="atf_xenon_draft_xl_carrier_uranus" name="{20204,3801}" comment="one">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="Patrol" default="true">
+        <param name="range" value="class.zone"/>
+      </order>
+    </orders>
+    <category faction="xenon" tags="[factionlogic, military, carrier]" size="ship_xl"/>
+    <quota galaxy="1" sector="1"/>
+    <location class="sector" macro="Cluster_109_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <select faction="xenon" tags="[military, carrier]" size="ship_xl"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+    <subordinates>
+      <subordinate job="xenon_destroyer_escort_xl" assignment="attack"/>
+    </subordinates>
+  </job>
+
+  <!-- Open Market: M frigate groups with frigate escorts (Xenon wharf in the sector). -->
+  <job id="atf_xenon_draft_m_frigate_open_market" name="{20204,3401}" comment="asymmetrical">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="Patrol" default="true">
+        <param name="range" value="class.sector"/>
+      </order>
+    </orders>
+    <category faction="xenon" tags="[factionlogic, military, frigate]" size="ship_m"/>
+    <quota cluster="2" sector="2"/>
+    <location class="sector" macro="Cluster_419_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <select faction="xenon" tags="[military, medium, frigate]" size="ship_m"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.4"/>
+        </quality>
+      </loadout>
+    </ship>
+    <subordinates>
+      <subordinate job="xenon_frigate_escort_m"/>
+    </subordinates>
+  </job>
+
+  <!-- Pious Mists II: S fighter patrol groups (Xenon wharf in the sector). Cluster_22 has a single sector, so the
+       cluster and sector caps are both 3. -->
+  <job id="atf_xenon_draft_s_fighter_pious_mists_ii" name="{20204,3401}" comment="asymmetrical">
+    <modifiers commandeerable="true"/>
+    <orders>
+      <order order="Patrol" default="true">
+        <param name="range" value="class.sector"/>
+      </order>
+    </orders>
+    <category faction="xenon" tags="[factionlogic, military, fighter]" size="ship_s"/>
+    <quota cluster="3" sector="3"/>
+    <location class="sector" macro="Cluster_22_Sector001_macro" faction="xenon" relation="self" comparison="exact" matchextension="false"/>
+    <environment buildatshipyard="true"/>
+    <ship>
+      <select faction="xenon" tags="[fighter, heavy]" size="ship_s"/>
+      <owner exact="xenon" overridenpc="true"/>
+      <loadout>
+        <quantity exact="1.0"/>
+        <quality exact="1.0">
+          <variation exact="0.6"/>
+        </quality>
+      </loadout>
+    </ship>
+    <subordinates>
+      <subordinate job="xenon_fighter_escort_s_patrol"/>
+    </subordinates>
+  </job>
 
 </add>
 </diff>
