@@ -6,6 +6,9 @@ op params
 == aiscripts/lib.find.sectors.inrange.xml (1) ==
 op add /aiscript/attention/actions/do_else/return
 
+== aiscripts/order.build.find.task.xml (1) ==
+op add /aiscript/interrupts/handler[@comment='Requested for build']/conditions/set_value[@name='event.param2.container.tradenpc.$construction_vessel_response'][@exact='true']
+
 == extensions/ego_dlc_boron/maps/xu_ep2_universe/dlc_boron_clusters.xml (6) ==
 region Cluster_606_macro: atf_asteroid_field_high @ (-64863,3588,50600)
 region Cluster_606_macro: atf_helium_highyield_field @ (-637859,-3762,-41818073)
@@ -83,16 +86,20 @@ plan atf_scrap_cross entries=129
 op add /gamestarts
 op add /gamestarts/groups
 
-== libraries/god.xml (760) ==
+== libraries/god.xml (763) ==
 product-add xen_solar_Cluster_100_sector001_macro ware=energycells owner=xenon @ sector:Cluster_100_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_104_sector001_macro ware=energycells owner=xenon @ sector:Cluster_104_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_108_sector003_macro ware=energycells owner=xenon @ sector:Cluster_108_sector003_macro galaxy=2 sector=2
+product-add xen_solar_Cluster_110_sector001_macro ware=energycells owner=xenon @ sector:Cluster_110_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_23_sector001_macro ware=energycells owner=xenon @ sector:Cluster_23_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_39_sector001_macro ware=energycells owner=xenon @ sector:Cluster_39_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_413_sector001_macro ware=energycells owner=xenon @ sector:Cluster_413_sector001_macro galaxy=2 sector=2
+product-add xen_solar_Cluster_41_sector001_macro ware=energycells owner=xenon @ sector:Cluster_41_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_42_sector001_macro ware=energycells owner=xenon @ sector:Cluster_42_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_46_sector001_macro ware=energycells owner=xenon @ sector:Cluster_46_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_602_sector001_macro ware=energycells owner=xenon @ sector:Cluster_602_sector001_macro galaxy=2 sector=2
+product-add xen_solar_Cluster_603_sector001_macro ware=energycells owner=xenon @ sector:Cluster_603_sector001_macro galaxy=2 sector=2
+product-add xen_solar_Cluster_609_sector001_macro ware=energycells owner=xenon @ sector:Cluster_609_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_705_sector001_macro ware=energycells owner=xenon @ sector:Cluster_705_sector001_macro galaxy=2 sector=2
 product-add xen_solar_Cluster_720_sector001_macro ware=energycells owner=xenon @ sector:Cluster_720_sector001_macro galaxy=2 sector=2
 product-quota ant_advancedcomposites galaxy=1
@@ -628,18 +635,20 @@ station-add connection_ClusterGate607To609_bastion_5 owner=boron type=factory @ 
 station-add shipyard_xenon_clusterCluster_100_sector001_macro owner=xenon type=shipyard @ sector:Cluster_100_sector001_macro
 station-add shipyard_xenon_clusterCluster_108_sector003_macro owner=xenon type=shipyard @ sector:Cluster_108_sector003_macro
 station-add shipyard_xenon_clusterCluster_109_sector001_macro owner=xenon type=shipyard @ sector:Cluster_109_sector001_macro
+station-add shipyard_xenon_clusterCluster_39_sector001_macro owner=xenon type=shipyard @ sector:Cluster_39_sector001_macro
 station-add shipyard_xenon_clusterCluster_46_sector001_macro owner=xenon type=shipyard @ sector:Cluster_46_sector001_macro
 station-add shipyard_xenon_clusterCluster_720_sector001_macro owner=xenon type=shipyard @ sector:Cluster_720_sector001_macro
 station-add shipyard_xenon_cluster_x_shipyard_alliance owner=xenon type=shipyard @ zone:zone001_cluster_23_sector001_macro
 station-add shipyard_xenon_cluster_x_shipyard_holyorder owner=xenon type=shipyard @ sector:cluster_24_sector001_macro
-station-add shipyard_xenon_cluster_x_shipyard_ministry_01 owner=xenon type=shipyard @ sector:cluster_02_sector001_macro
 station-add shipyard_xenon_cluster_x_shipyard_teladi_01 owner=xenon type=shipyard @ sector:cluster_34_sector001_macro
 station-add shipyard_xenon_cluster_x_ter_shipyard_cluster_104_sector002 owner=xenon type=shipyard @ sector:cluster_104_sector002_macro
 station-add wharf_xenon_clusterCluster_100_sector001_macro owner=xenon type=shipyard @ sector:Cluster_100_sector001_macro
+station-add wharf_xenon_clusterCluster_39_sector001_macro owner=xenon type=shipyard @ sector:Cluster_39_sector001_macro
 station-add wharf_xenon_clusterCluster_413_sector001_macro owner=xenon type=shipyard @ sector:Cluster_413_sector001_macro
 station-add wharf_xenon_clusterCluster_42_sector001_macro owner=xenon type=shipyard @ sector:Cluster_42_sector001_macro
 station-add wharf_xenon_clusterCluster_46_sector001_macro owner=xenon type=shipyard @ sector:Cluster_46_sector001_macro
 station-add wharf_xenon_clusterCluster_705_sector001_macro owner=xenon type=shipyard @ sector:Cluster_705_sector001_macro
+station-add wharf_xenon_clusterCluster_720_sector001_macro owner=xenon type=shipyard @ sector:Cluster_720_sector001_macro
 station-add wharf_xenon_cluster_x_arg_wharf_cluster_416_sector002 owner=xenon type=shipyard @ sector:cluster_416_sector002_macro
 station-add wharf_xenon_cluster_x_boron_equipment_609_001 owner=xenon type=shipyard @ zone:zone005_cluster_609_sector001_macro
 station-add wharf_xenon_cluster_x_boron_wharf_603_001 owner=xenon type=shipyard @ sector:cluster_603_sector001_macro
@@ -656,7 +665,6 @@ station-add wharf_xenon_cluster_x_ter_logisticsdock_cluster_110_sector001 owner=
 station-add wharf_xenon_cluster_x_ter_supplybase_cluster_108_sector001 owner=xenon type=shipyard @ sector:cluster_108_sector001_macro
 station-add wharf_xenon_cluster_x_ter_supportstation_cluster_104_sector002 owner=xenon type=shipyard @ sector:cluster_104_sector002_macro
 station-add wharf_xenon_cluster_x_wharf_holyorder owner=xenon type=shipyard @ sector:cluster_24_sector001_macro
-station-add wharf_xenon_cluster_x_wharf_ministry_01 owner=xenon type=shipyard @ sector:cluster_02_sector001_macro
 station-add wharf_xenon_cluster_x_wharf_split_02 owner=xenon type=shipyard @ sector:cluster_403_sector001_macro
 station-add wharf_xenon_cluster_x_wharf_teladi_01 owner=xenon type=shipyard @ sector:cluster_34_sector001_macro
 station-add xen_defence_cluster_x_ant_defence_cluster_41_sector001 owner=xenon type=defence @ zone:zone004_cluster_41_sector001_macro
@@ -703,8 +711,6 @@ station-add xen_defence_cluster_x_spl_defence_cluster_400_sector001 owner=xenon 
 station-add xen_defence_cluster_x_spl_defence_cluster_402_sector001 owner=xenon type=defence @ zone:zone002_cluster_402_sector001_macro
 station-add xen_defence_cluster_x_spl_defence_cluster_402_sector001_2 owner=xenon type=defence @ zone:zone005_cluster_402_sector001_macro
 station-add xen_defence_cluster_x_spl_defence_cluster_403_sector001 owner=xenon type=defence @ zone:zone004_cluster_403_sector001_macro
-station-add xen_defence_cluster_x_tel_defence_cluster_02_sector001_01 owner=xenon type=defence @ zone:zone003_cluster_02_sector001_macro
-station-add xen_defence_cluster_x_tel_defence_cluster_02_sector001_02 owner=xenon type=defence @ zone:zone003_cluster_02_sector001_macro
 station-add xen_defence_cluster_x_tel_defence_cluster_03_sector001 owner=xenon type=defence @ zone:zone002_cluster_03_sector001_macro
 station-add xen_defence_cluster_x_tel_defence_cluster_05_sector001 owner=xenon type=defence @ zone:zone001_cluster_05_sector001_macro
 station-add xen_defence_cluster_x_tel_defence_cluster_20_sector001 owner=xenon type=defence @ zone:zone003_cluster_20_sector001_macro
@@ -845,7 +851,7 @@ station-remove ter_logisticsdock_cluster_110_sector001
 station-remove ter_supplybase_cluster_108_sector001
 station-remove ter_supportstation_cluster_104_sector002
 
-== libraries/jobs.xml (191) ==
+== libraries/jobs.xml (204) ==
 job-add atf_antigone_guard_l2
 job-add atf_antigone_guard_lead
 job-add atf_antigone_guard_m
@@ -894,6 +900,19 @@ job-add atf_trinity_guard_l2
 job-add atf_trinity_guard_lead
 job-add atf_trinity_guard_m
 job-add atf_trinity_guard_s
+job-add atf_xenon_bor_carrier_xl_menelaus
+job-add atf_xenon_bor_destroyer_xl_ocean_of_fantasy
+job-add atf_xenon_bor_fighter_s_menelaus
+job-add atf_xenon_bor_frigate_m_ocean_of_fantasy
+job-add atf_xenon_bor_trader_m_energy_602
+job-add atf_xenon_bor_trader_m_energy_603
+job-add atf_xenon_bor_trader_m_energy_609
+job-add atf_xenon_draft_m_frigate_open_market
+job-add atf_xenon_draft_s_fighter_pious_mists_ii
+job-add atf_xenon_draft_xl_carrier_uranus
+job-add atf_xenon_draft_xl_destroyer_family_kritt
+job-add atf_xenon_tml_trader_m_energy_705
+job-add atf_xenon_trader_m_energy_longrange
 job-add terran_battleship_patrol_xl_mercury
 job-add terran_destroyer_patrol_l_venus
 job-add xenon_carrier_patrol_xl_border_zone_defence_atf_terran_asteroid
@@ -1007,35 +1026,35 @@ job-quota scaleplate_scavenger_sm_deepspace galaxy=4 sector=1
 job-quota xenon_carrier_patrol_xl_border_cluster galaxy=3 maxgalaxy=3
 job-quota xenon_carrier_patrol_xl_border_zone_defence_spl galaxy=3
 job-quota xenon_carrier_patrol_xl_zone_defence galaxy=5 sector=3
-job-quota xenon_destroyer_patrol_xl_cluster galaxy=15 maxgalaxy=44 cluster=8
+job-quota xenon_destroyer_patrol_xl_cluster galaxy=15 maxgalaxy=45 cluster=8
 job-quota xenon_destroyer_patrol_xl_cluster_mission galaxy=15 maxgalaxy=15 cluster=3
 job-quota xenon_destroyer_patrol_xl_cluster_mission_ter galaxy=3 maxgalaxy=5 cluster=3
 job-quota xenon_destroyer_patrol_xl_cluster_ter galaxy=5 maxgalaxy=5 cluster=3
-job-quota xenon_destroyer_patrol_xl_comp galaxy=5 maxgalaxy=27 cluster=5
+job-quota xenon_destroyer_patrol_xl_comp galaxy=5 maxgalaxy=28 cluster=5
 job-quota xenon_destroyer_patrol_xl_comp_mission galaxy=3 maxgalaxy=3 cluster=3
 job-quota xenon_destroyer_patrol_xl_comp_spl galaxy=8 maxgalaxy=8 sector=8
 job-quota xenon_destroyer_patrol_xl_comp_spl_mission galaxy=5 maxgalaxy=5 sector=5
 job-quota xenon_destroyer_patrol_xl_defence galaxy=15 cluster=10
-job-quota xenon_fighter_patrol_s_zone galaxy=207 maxgalaxy=329
-job-quota xenon_fighter_patrol_s_zone_spl galaxy=56 maxgalaxy=88
-job-quota xenon_fighter_s_deepspace_group galaxy=25
-job-quota xenon_fighter_s_deepspace_single galaxy=53
-job-quota xenon_free_miner_m_mineral galaxy=280 cluster=40
-job-quota xenon_free_miner_m_mineral_local galaxy=180 cluster=30
-job-quota xenon_free_miner_m_mineral_spl galaxy=200 cluster=40
-job-quota xenon_free_miner_m_mineral_ter galaxy=200 sector=20
-job-quota xenon_free_trader_m_energy galaxy=210 cluster=30
-job-quota xenon_free_trader_m_energy_spl galaxy=150 cluster=30
-job-quota xenon_free_trader_m_energy_ter galaxy=150 sector=15
-job-quota xenon_frigate_patrol_m_sector_spl galaxy=39 maxgalaxy=95 sector=11
-job-quota xenon_frigate_patrol_m_sector_spl_mission galaxy=25 maxgalaxy=25 sector=4
-job-quota xenon_frigate_patrol_m_zone_everywhereelse galaxy=102 maxgalaxy=242 sector=7
-job-quota xenon_frigate_patrol_m_zone_everywhereelse_mission galaxy=46 maxgalaxy=46 sector=4
-job-quota xenon_scout_patrol_s galaxy=40 maxgalaxy=80 cluster=10
-job-quota xenon_staticdefense_engineer_m galaxy=0 maxgalaxy=15
+job-quota xenon_fighter_patrol_s_zone galaxy=225 maxgalaxy=358
+job-quota xenon_fighter_patrol_s_zone_spl galaxy=61 maxgalaxy=95
+job-quota xenon_fighter_s_deepspace_group galaxy=27
+job-quota xenon_fighter_s_deepspace_single galaxy=57
+job-quota xenon_free_miner_m_mineral galaxy=258 cluster=37
+job-quota xenon_free_miner_m_mineral_local galaxy=166 cluster=28
+job-quota xenon_free_miner_m_mineral_spl galaxy=184 cluster=37
+job-quota xenon_free_miner_m_mineral_ter galaxy=184 sector=19
+job-quota xenon_free_trader_m_energy galaxy=194 cluster=28
+job-quota xenon_free_trader_m_energy_spl galaxy=138 cluster=28
+job-quota xenon_free_trader_m_energy_ter galaxy=138 sector=14
+job-quota xenon_frigate_patrol_m_sector_spl galaxy=42 maxgalaxy=103 sector=12
+job-quota xenon_frigate_patrol_m_sector_spl_mission galaxy=27 maxgalaxy=27 sector=4
+job-quota xenon_frigate_patrol_m_zone_everywhereelse galaxy=111 maxgalaxy=263 sector=8
+job-quota xenon_frigate_patrol_m_zone_everywhereelse_mission galaxy=50 maxgalaxy=50 sector=4
+job-quota xenon_scout_patrol_s galaxy=37 maxgalaxy=74 cluster=10
+job-quota xenon_staticdefense_engineer_m galaxy=0 maxgalaxy=14
 job-quota xenon_staticdefense_minelayer_s galaxy=0 maxgalaxy=10
 job-quota xenon_terraformer_patrol_l_rare galaxy=3 maxgalaxy=3 sector=3
-job-quota xenon_terraformer_patrol_l_sector galaxy=8 maxgalaxy=8 sector=3
+job-quota xenon_terraformer_patrol_l_sector galaxy=9 maxgalaxy=9 sector=3
 job-quota yaki_raider_m_sector galaxy=15 sector=3
 
 == libraries/loadouts.xml (5) ==
@@ -1045,9 +1064,13 @@ loadout eod_abandoned_ship_loadout_3 macro=ship_atf_xl_battleship_01_a_macro mac
 loadout eod_abandoned_ship_loadout_4 macro=ship_atf_l_destroyer_01_a_macro macros=7 groups=21
 loadout eod_abandoned_ship_loadout_5 macro=ship_bor_l_carrier_01_a_macro macros=11 groups=17
 
-== libraries/mapdefaults.xml (35) ==
+== libraries/mapdefaults.xml (39) ==
 other-op remove /defaults/dataset[@macro='Cluster_101_Sector001_macro']/properties/access
 other-op replace /defaults/dataset[@macro='Cluster_106_Sector001_macro']/properties/access
+other-op replace /defaults/dataset[@macro='Cluster_602_macro']/properties/area/@extensionexclusivejobs
+other-op replace /defaults/dataset[@macro='Cluster_603_macro']/properties/area/@extensionexclusivejobs
+other-op replace /defaults/dataset[@macro='Cluster_604_macro']/properties/area/@extensionexclusivejobs
+other-op replace /defaults/dataset[@macro='Cluster_609_macro']/properties/area/@extensionexclusivejobs
 resources Cluster_07_Sector001_macro: sphere_large_helium_high_slow=3, sphere_large_hydrogen_high_slow=3, sphere_large_methane_high_slow=3, sphere_medium_helium_medium_average=3, sphere_medium_hydrogen_medium_average=3, sphere_medium_methane_medium_average=3
 resources Cluster_101_Sector001_macro: sphere_large_ice_high_slow=3, sphere_large_methane_high_slow=3, sphere_large_ore_high_slow=6, sphere_large_silicon_high_slow=4, sphere_medium_methane_medium_average=3, sphere_medium_rawscrap_high_slow=3, sphere_small_hydrogen_medium_average=2, sphere_small_ice_medium_average=3, sphere_small_nividium_medium_average=2, sphere_small_ore_medium_average=8, sphere_small_silicon_medium_average=6
 resources Cluster_102_Sector001_macro: sphere_large_helium_high_slow=3, sphere_large_hydrogen_high_slow=3, sphere_large_methane_high_slow=6, sphere_large_ore_high_slow=3, sphere_large_silicon_high_slow=2, sphere_medium_helium_medium_average=3, sphere_medium_hydrogen_medium_average=3, sphere_medium_methane_medium_average=6, sphere_small_nividium_medium_average=1, sphere_small_ore_medium_average=4, sphere_small_silicon_medium_average=3

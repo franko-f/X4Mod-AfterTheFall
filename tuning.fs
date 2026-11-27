@@ -150,19 +150,33 @@ module GateDefence =
     // only ~47 % of a defence station's turret slots (measured in a 3.0.5 save).
     // 1.0 = fully fitted.
     let BastionLoadoutLevel = 0.8
-    // Factions whose defence plan hand-crafts a full loadout per module (spl_defence, used
-    // by split and freesplit): their bastions get no level, since a level replaces the
-    // plan's own loadout.
-    let PlanLoadoutFactions = [ "split"; "freesplit" ]
+    // Factions whose defence plan hand-crafts a full loadout per module (spl_defence):
+    // their bastions get no level, since a level replaces the plan's own loadout.
+    // SPLIT ONLY: the 61 h test run (2026-11-27 analysis) proved the plan loadout is
+    // only applied when the station owner is the plan's native faction. Freesplit
+    // bastions stayed at the ~47 % no-level generated fit even with the shield grant
+    // below, so freesplit now takes the BastionLoadoutLevel path like everyone else
+    // (~98 % M / ~74 % L measured at level 0.8).
+    let PlanLoadoutFactions = [ "split" ]
+    // Initial repair drones written into the stacked bastion plan of each
+    // PlanLoadoutFactions faction, as a per-entry <upgrades><ammunition><unit> block
+    // (the same way vanilla's ter_supportstation plan carries drones, and the same
+    // form the engine writes spawned stations' loadouts back to saves in). A plan
+    // loadout carries no units otherwise, and no god <loadout> level applies, so
+    // these bastions would spawn with zero repair drones (engineer.ai repairs at
+    // repair-drone speed). 12 is in the band other factions' bastions spawn with at
+    // level 0.8-1.0 (teladi 9, terran 12, paranid 24). Initial fit on new games
+    // only; vanilla never restocks any NPC station's drones, so this is parity, not
+    // an ongoing mechanism. Vanilla (non-bastion) defence stations are untouched.
+    let PlanLoadoutRepairDrones = 12
 
     // Equipment ware ownership granted to factions via a wares.xml diff, as
     // (faction, ware id) pairs. The game fills a <loadout> level only with wares the
     // owning faction has in wares.xml, and hatikvah's vanilla list holds a single L
     // combat turret - the pulse laser - so without a grant even a full loadout mounts
     // nothing stronger. Plasma only, deliberately not beam.
-    // Free Families bastions use spl_defence, whose per-module loadout uses two Split mk2
-    // shields that freesplit does not own; their bastions got a generated half fit
-    // instead of the plan's. Grant those two shields.
+    // Freesplit does not own the two Split mk2 station shields; keep the grants so
+    // their generated level fill mounts them (confirmed working in the 61 h run).
     let FactionWareGrants = [
         "hatikvah", "turret_arg_l_plasma_01_mk1"
         "freesplit", "shield_spl_m_standard_02_mk2"

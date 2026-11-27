@@ -98,3 +98,34 @@ To make Xenon *softer*, reverse 1-3 (fewer draftable/near-front fleets, weaker f
   folding into `probes/analyse_metrics.py` if this becomes a regular check.
 - Watch for faction-owned sectors changing hands, the rate of Xenon assaults on faction space
   (baseline ~2/h), and faction counter-attacks (baseline ~1/h).
+
+## 6. 61 h run baseline (2026-11-27 analysis; first long run with economy safety v1)
+
+New game 2026-11-24 on the 3.1.2 build. Debug log (`#FL#`) covers h19.2-60.9.
+
+- **Invasion funnel (Xenon):** ~22 prepares/h steady; beachheads **2.42/h vs faction space**
+  (101 in 41.7 h), ~0 vs ownerless (expansion is done: 93 ownerless sectors taken by h39, 73->93).
+  Conversion prepares->beachhead is RISING as the run ages: 9.3 % (h20-30) -> 11.0 % (h40-50) ->
+  15.7 % (h50-60). Recruitment increasingly reaches MinimumStrength; pressure builds, not fades.
+- **Faction counter-attacks collapsed:** 2 beachheads into Xenon space in 41.7 h (was ~1/h in the
+  10.5 h pre-3.1.2 run). Factions prepare (~3/h each) but almost never reach strength. Accepted for
+  now (fits the mod's premise); it means factions will not reclaim space on their own.
+- **No faction-owned sector changed hands in 61 h** (137 true-owner changes, all ownerless->someone,
+  plus one argon reclaim that reverted). Beachheads reached Argon Prime (2x), Mars (3x), Venus —
+  claim platforms never held. Hottest targets: Zyarth's Dominion X (15x), Windfall (16x),
+  Cardinal's Redress (10x), Trinity Sanctum III (9x).
+- **Bastion attrition at 60 h** (fitted turrets vs the ~98 % M / ~74-80 % L level-0.8 spawn
+  baseline; median across each faction's bastions, from `analyse_save.py`):
+  - argon: M 76 %, L 47 % — the only faction under heavy sustained wear (all 3 Argon Prime
+    gate-pairs front-line; 21 module-rebuild events; rebuilt modules refit lean). **User verdict
+    2026-11-27: this is the desired balance** — by 60 h the player should be ramping up and argon's
+    thinning line is "something to do". Treat ~0.4-0.5 pp/h L-fill erosion at a hot front as the
+    reference rate, not a bug.
+  - antigone L 74 (min 69), teladi L 76 (min 66, a couple of worn gates), paranid L 81,
+    holyorder L 80, loanshark L 74, hatikvah L 74, boron/pioneers/terran/split: at spawn level —
+    no measurable attrition.
+  - freesplit measured 47/47 — a loadout bug, not attrition (fixed 2026-11-27: freesplit moved off
+    PlanLoadoutFactions to the 0.8 level; split bastions now carry 12 initial repair drones in the
+    construction plan itself — `atf_bastion_spl_defence` entry 1 `<upgrades><ammunition>`, the same
+    form vanilla's ter_supportstation plan uses — new games only, vanilla defence stations and
+    freesplit untouched, no scripts: after spawn they live off vanilla rules like everyone else).
