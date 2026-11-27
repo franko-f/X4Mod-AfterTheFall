@@ -384,10 +384,6 @@ type BastionPlanDirective = {
     SourcePlanId: string
     SourcePlan: XmlSource // the vanilla defence <plan> element (via X4.Data.Plans.loadDefencePlan)
     DlcPatch: (string * string) option
-    // Initial repair drones written into the plan's first entry (0 = none). Only set
-    // for PlanLoadoutFactions plans: a plan loadout carries no units, and no god
-    // <loadout> level applies to fill them in.
-    RepairDrones: int
 }
 
 /// One <macros> line of a custom loadout: equipment mounted on a named slot.

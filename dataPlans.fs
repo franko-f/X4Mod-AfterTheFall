@@ -95,7 +95,7 @@ let moduleVerticalExtent =
 // module's body) plus BastionCopyClearance. Defence plans range from ~1300m tall (arg,
 // whose anchors all sit on one plane) to ~3000m (tel), so a fixed lift would leave
 // some designs clipping and others needlessly far apart.
-let makeBastionPlan (sourcePlan: XElement) (newId: string) (dlcPatch: (string * string) option) (repairDrones: int) =
+let makeBastionPlan (sourcePlan: XElement) (newId: string) (dlcPatch: (string * string) option) =
     let plan = new XElement(sourcePlan)
     plan.SetAttributeValue(XName.Get "id", newId)
     plan.SetAttributeValue(XName.Get "name", "Bastion")
@@ -171,27 +171,6 @@ let makeBastionPlan (sourcePlan: XElement) (newId: string) (dlcPatch: (string * 
 
             plan.Add(clone)
 
-    // Initial repair drones, written once into the plan's first entry (the claim
-    // module) as <upgrades><ammunition><unit>. Vanilla carries units in plan entries
-    // the same way (ter_supportstation), and the engine serialises spawned stations'
-    // loadouts back to saves in this exact form, so they are applied at creation like
-    // the plan's turret/shield upgrades - which, like them, only happens for the
-    // plan's native faction (PlanLoadoutFactions).
-    if repairDrones > 0 then
-        let getOrAdd (parent: XElement) name =
-            match parent.Element(XName.Get name) with
-            | null ->
-                let child = new XElement(XName.Get name)
-                parent.Add child
-                child
-            | child -> child
-
-        let ammunition = getOrAdd (getOrAdd entries.Head "upgrades") "ammunition"
-        let unit = new XElement(XName.Get "unit")
-        unit.SetAttributeValue(XName.Get "macro", "ship_gen_xs_repairdrone_01_a_macro")
-        unit.SetAttributeValue(XName.Get "exact", repairDrones)
-        ammunition.Add unit
-
     // Declare the DLC the plan's modules come from, mirroring the pattern of the hand
     // written plans in the mod_xml constructionplans template.
     match dlcPatch with
@@ -218,12 +197,11 @@ let writeConstructionPlans (directives: BastionPlanDirective list) =
 
     for directive in directives do
         printfn
-            "  BASTION PLAN atf_bastion_%s (%ix %s%s)"
+            "  BASTION PLAN atf_bastion_%s (%ix %s)"
             directive.SourcePlanId
             GateDefence.BastionStrengthMultiplier
             directive.SourcePlanId
-            (if directive.RepairDrones > 0 then $", +{directive.RepairDrones} repair drones" else "")
 
-        plansOut.Add(makeBastionPlan (XmlSource.value directive.SourcePlan) directive.NewId directive.DlcPatch directive.RepairDrones)
+        plansOut.Add(makeBastionPlan (XmlSource.value directive.SourcePlan) directive.NewId directive.DlcPatch)
 
     X4.WriteModfiles.write_xml_file "core" "libraries/constructionplans.xml" plansOut

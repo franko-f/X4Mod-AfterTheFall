@@ -377,16 +377,6 @@ let gateBastions () =
             SourcePlanId = source.PlanId
             SourcePlan = loadDefencePlan source
             DlcPatch = source.Dlc
-            RepairDrones =
-                // Only plan-loadout bastions need units in the plan; every other
-                // faction's bastion gets its drones from its god <loadout> level.
-                if
-                    X4.Tuning.GateDefence.PlanLoadoutFactions
-                    |> List.exists (fun f -> bastionPlanSources |> Map.tryFind f = Some source)
-                then
-                    X4.Tuning.GateDefence.PlanLoadoutRepairDrones
-                else
-                    0
         })
 
     // One bastion station per calculated gate ring position, based on the faction's

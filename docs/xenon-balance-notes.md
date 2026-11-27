@@ -125,7 +125,10 @@ New game 2026-11-24 on the 3.1.2 build. Debug log (`#FL#`) covers h19.2-60.9.
     holyorder L 80, loanshark L 74, hatikvah L 74, boron/pioneers/terran/split: at spawn level —
     no measurable attrition.
   - freesplit measured 47/47 — a loadout bug, not attrition (fixed 2026-11-27: freesplit moved off
-    PlanLoadoutFactions to the 0.8 level; split bastions now carry 12 initial repair drones in the
-    construction plan itself — `atf_bastion_spl_defence` entry 1 `<upgrades><ammunition>`, the same
-    form vanilla's ter_supportstation plan uses — new games only, vanilla defence stations and
-    freesplit untouched, no scripts: after spawn they live off vanilla rules like everyone else).
+    PlanLoadoutFactions to the 0.8 level; verified in a 2026-11-27 fresh start at 98 % M / 98 % L
+    turret fill with a normal drone complement). Split bastions keep the plan's hand-crafted 100 %
+    fit but spawn with ZERO drones, accepted trade-off: a `<unit>` in the plan's
+    `<upgrades><ammunition>` does NOT grant units — the fresh start showed the engine zeroes it
+    (`exact="0"` in the saved sequence: sequence ammunition is a current-stock snapshot, not an
+    initial grant, which also explains vanilla ter_supportstation's dumped `exact="0"` repair line).
+    The 12-repair-drone plan entry was removed again; no scripts, vanilla stations untouched.

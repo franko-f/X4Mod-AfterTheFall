@@ -158,17 +158,14 @@ module GateDefence =
     // below, so freesplit now takes the BastionLoadoutLevel path like everyone else
     // (~98 % M / ~74 % L measured at level 0.8).
     let PlanLoadoutFactions = [ "split" ]
-    // Initial repair drones written into the stacked bastion plan of each
-    // PlanLoadoutFactions faction, as a per-entry <upgrades><ammunition><unit> block
-    // (the same way vanilla's ter_supportstation plan carries drones, and the same
-    // form the engine writes spawned stations' loadouts back to saves in). A plan
-    // loadout carries no units otherwise, and no god <loadout> level applies, so
-    // these bastions would spawn with zero repair drones (engineer.ai repairs at
-    // repair-drone speed). 12 is in the band other factions' bastions spawn with at
-    // level 0.8-1.0 (teladi 9, terran 12, paranid 24). Initial fit on new games
-    // only; vanilla never restocks any NPC station's drones, so this is parity, not
-    // an ongoing mechanism. Vanilla (non-bastion) defence stations are untouched.
-    let PlanLoadoutRepairDrones = 12
+    // NOTE: PlanLoadoutFactions bastions spawn with ZERO drones, accepted trade-off.
+    // A <unit> written into the plan's <upgrades><ammunition> does not work: a fresh-
+    // start save (2026-11-27) showed the engine reads the element but zeroes it
+    // (exact="0" in the serialised sequence) - sequence ammunition is a current-stock
+    // snapshot, not an initial grant. Only a generated god <loadout> level fills
+    // units, and a level would also re-randomise the turrets the plan hard-codes.
+    // Decision: keep it simple, no drones, no scripts (engineer.ai still repairs,
+    // just slowly).
 
     // Equipment ware ownership granted to factions via a wares.xml diff, as
     // (faction, ware id) pairs. The game fills a <loadout> level only with wares the
