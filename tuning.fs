@@ -253,7 +253,7 @@ module EconomySafety =
     // ships die faster, which would otherwise shrink the control group). Seconds for one full
     // rotation (36000 = 10 h); each tick moves ~1 % of ships, so changes are small and smooth.
     // 0 disables rotation.
-    let CohortRotationPeriod = 36000
+    let CohortRotationPeriod = 72000  // Increased to 20 hours for full rotation.
 
     // -- F1 build-storage trickle (md/atf_builders.xml) --
     // Time between two trickle ticks.
