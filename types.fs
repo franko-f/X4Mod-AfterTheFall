@@ -216,6 +216,7 @@ type EquipmentInfo = {
     Size: string
     Tags: Set<string>
     ComponentName: string
+    DLC: string // extension folder it comes from; "" for the core game
 }
 
 /// Place a visual mining field region in a cluster map. The writer derives the

@@ -303,6 +303,7 @@ let allShipEquipment =
                 Tags = tags
                 Size = size
                 ComponentName = componentConnection.Name
+                DLC = asset.DLC
             }
         })
     |> List.choose id

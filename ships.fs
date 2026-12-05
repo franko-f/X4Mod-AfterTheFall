@@ -14,6 +14,10 @@ open X4.Utilities
 // All the abandoned-ship balance values (counts, battlefields, scatter ranges) live in tuning.fs.
 module Tune = X4.Tuning.AbandonedShips
 
+// DLCs whose ships and equipment must never be used for abandoned ships: players
+// without them get broken objects. (mini_01 = Hyperion, mini_02 = Envoy.)
+let excludedAbandonedShipDlcs = set [ "ego_dlc_mini_01"; "ego_dlc_mini_02"; "ego_dlc_timelines" ]
+
 let rand = new Random(12345) // Seed the random number generator so we get the same results each time, as long as we're not adding new regions or changing territory order.
 
 
@@ -55,6 +59,7 @@ let findMatchingEquipmentForTagsImpl (slotTags: Set<String>) =
     // and also match on all the rest of the tags.
     // This logic really needs to be cleaned up further, though at least it now works.
     allShipEquipment
+    |> List.filter (fun equipment -> not (excludedAbandonedShipDlcs.Contains equipment.DLC))
     |> List.filter (fun equipment ->
         // First check: does the equipment have any 'special' tags that match the valid ones for this slot?
         let equipmentOneOfTags = Set.intersect equipment.Tags OneOfTags
@@ -219,6 +224,7 @@ let abandonedShipsList =
     ]
 
     allShips
+    |> List.filter (fun ship -> not (excludedAbandonedShipDlcs.Contains ship.DLC))
     |> List.map (fun ship -> ship.MacroName)
     |> List.filter (fun shipName ->
         (factions |> List.exists (fun tag -> shipName.Contains tag)) // Must contain one of the factions we're interested in.
