@@ -26,7 +26,7 @@
             </info>
 			
 		<location galaxy="xu_ep2_universe_macro" sector="cluster_18_sector001_macro"/>
-		<player macro="character_player_kaori_customgamestart_teladi_macro" name="{1021,102}" money="1500000">
+		<player macro="character_player_trade_macro" name="{1021,102}" money="1500000">
 		  <inventory>
 			<ware ware="weapon_gen_spacesuit_repairlaser_01_mk1"/>
 			<ware ware="software_scannerobjectmk3"/>
@@ -464,7 +464,7 @@
   
   
     <location galaxy="xu_ep2_universe_macro" sector="cluster_711_sector001_macro"/>
-    <player macro="character_player_kaori_customgamestart_paranid_macro" name="{1021,102}" money="10000000">
+    <player macro="character_player_fight_macro" name="{1021,102}" money="10000000">
       <inventory>
         <ware ware="weapon_gen_spacesuit_repairlaser_01_mk1"/>
         <ware ware="software_scannerobjectmk3"/>
@@ -643,13 +643,13 @@
         <ship id="fleet1_1769154531" count="1m" macro="ship_bor_l_carrier_01_a_macro">
           <loadout>
             <macros>
-              <engine macro="engine_ter_l_allround_02_mk1_macro" path="../con_engine_03"/>
-              <engine macro="engine_ter_l_allround_02_mk1_macro" path="../con_engine_02"/>
-              <engine macro="engine_ter_l_allround_02_mk1_macro" path="../con_engine_01"/>
-              <engine macro="engine_ter_l_allround_02_mk1_macro" path="../con_engine_07"/>
-              <engine macro="engine_ter_l_allround_02_mk1_macro" path="../con_engine_06"/>
-              <engine macro="engine_ter_l_allround_02_mk1_macro" path="../con_engine_05"/>
-              <engine macro="engine_ter_l_allround_02_mk1_macro" path="../con_engine_04"/>
+              <engine macro="engine_bor_l_travel_01_mk1_macro" path="../con_engine_03"/>
+              <engine macro="engine_bor_l_travel_01_mk1_macro" path="../con_engine_02"/>
+              <engine macro="engine_bor_l_travel_01_mk1_macro" path="../con_engine_01"/>
+              <engine macro="engine_bor_l_travel_01_mk1_macro" path="../con_engine_07"/>
+              <engine macro="engine_bor_l_travel_01_mk1_macro" path="../con_engine_06"/>
+              <engine macro="engine_bor_l_travel_01_mk1_macro" path="../con_engine_05"/>
+              <engine macro="engine_bor_l_travel_01_mk1_macro" path="../con_engine_04"/>
               <shield macro="shield_bor_l_standard_01_mk3_macro" path="../con_shield_l_04"/>
               <shield macro="shield_bor_l_standard_01_mk3_macro" path="../con_shield_l_03"/>
               <shield macro="shield_bor_l_standard_01_mk3_macro" path="../con_shield_l_02"/>
